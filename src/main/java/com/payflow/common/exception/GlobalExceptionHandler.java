@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -21,7 +22,10 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -30,6 +34,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -56,7 +61,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         if (ex.getStatus().is5xxServerError()) {
             log.error("Unhandled PayFlow server exception [correlationId={}, errorCode={}, path={}]",
                     correlationId, ex.getErrorCode(), request.getRequestURI(), ex);
@@ -81,9 +86,12 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
-        List<FieldErrorDetail> fieldErrors = ex.getBindingResult().getFieldErrors().stream()
-                .map(GlobalExceptionHandler::toFieldErrorDetail)
+        String correlationId = resolveCorrelationId(response);
+        List<FieldErrorDetail> fieldErrors = Stream.concat(
+                        ex.getBindingResult().getFieldErrors().stream()
+                                .map(GlobalExceptionHandler::toFieldErrorDetail),
+                        ex.getBindingResult().getGlobalErrors().stream()
+                                .map(GlobalExceptionHandler::toObjectErrorDetail))
                 .sorted(FIELD_ERROR_ORDER)
                 .toList();
         log.warn("Request body validation failed [correlationId={}, path={}, errorCount={}]",
@@ -106,7 +114,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         List<FieldErrorDetail> fieldErrors = ex.getConstraintViolations().stream()
                 .map(v -> new FieldErrorDetail(v.getPropertyPath().toString(), safeMessage(v.getMessage())))
                 .sorted(FIELD_ERROR_ORDER)
@@ -131,7 +139,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         List<FieldErrorDetail> fieldErrors = new ArrayList<>();
         for (ParameterValidationResult result : ex.getParameterValidationResults()) {
             String paramName = result.getMethodParameter().getParameterName();
@@ -161,7 +169,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Malformed request body [correlationId={}, path={}]",
                 correlationId, request.getRequestURI());
         ProblemDetail problem = buildProblem(
@@ -181,7 +189,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Parameter type mismatch [correlationId={}, path={}, parameter={}]",
                 correlationId, request.getRequestURI(), ex.getName());
         ProblemDetail problem = buildProblem(
@@ -201,7 +209,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Missing request parameter [correlationId={}, path={}, parameter={}]",
                 correlationId, request.getRequestURI(), ex.getParameterName());
         ProblemDetail problem = buildProblem(
@@ -221,7 +229,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Missing request header [correlationId={}, path={}, header={}]",
                 correlationId, request.getRequestURI(), ex.getHeaderName());
         ProblemDetail problem = buildProblem(
@@ -235,13 +243,73 @@ public class GlobalExceptionHandler {
         return toResponse(HttpStatus.BAD_REQUEST, problem);
     }
 
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ProblemDetail> handleMissingRequestPart(
+            MissingServletRequestPartException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String correlationId = resolveCorrelationId(response);
+        log.warn("Missing request part [correlationId={}, path={}, partName={}]",
+                correlationId, request.getRequestURI(), ex.getRequestPartName());
+        ProblemDetail problem = buildProblem(
+                HttpStatus.BAD_REQUEST,
+                "Missing Request Part",
+                "Required request part '" + ex.getRequestPartName() + "' is missing.",
+                "MISSING_REQUEST_PART",
+                correlationId,
+                request
+        );
+        return toResponse(HttpStatus.BAD_REQUEST, problem);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String correlationId = resolveCorrelationId(response);
+        log.warn("Unsupported media type [correlationId={}, path={}]",
+                correlationId, request.getRequestURI());
+        ProblemDetail problem = buildProblem(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Unsupported Media Type",
+                "The request content type is not supported.",
+                "UNSUPPORTED_MEDIA_TYPE",
+                correlationId,
+                request
+        );
+        return toResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, problem);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ProblemDetail> handleMediaTypeNotAcceptable(
+            HttpMediaTypeNotAcceptableException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String correlationId = resolveCorrelationId(response);
+        log.warn("Not acceptable media type [correlationId={}, path={}]",
+                correlationId, request.getRequestURI());
+        ProblemDetail problem = buildProblem(
+                HttpStatus.NOT_ACCEPTABLE,
+                "Not Acceptable",
+                "The requested response media type is not supported.",
+                "NOT_ACCEPTABLE",
+                correlationId,
+                request
+        );
+        return toResponse(HttpStatus.NOT_ACCEPTABLE, problem);
+    }
+
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ProblemDetail> handleMethodNotSupported(
             HttpRequestMethodNotSupportedException ex,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Method not allowed [correlationId={}, path={}, method={}]",
                 correlationId, request.getRequestURI(), ex.getMethod());
         ProblemDetail problem = buildProblem(
@@ -261,7 +329,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Resource not found [correlationId={}, path={}]",
                 correlationId, request.getRequestURI());
         ProblemDetail problem = buildProblem(
@@ -281,7 +349,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.warn("Concurrent modification detected [correlationId={}, path={}]",
                 correlationId, request.getRequestURI());
         ProblemDetail problem = buildProblem(
@@ -301,7 +369,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        String correlationId = resolveCorrelationId(request, response);
+        String correlationId = resolveCorrelationId(response);
         log.error("Unexpected error [correlationId={}, path={}]",
                 correlationId, request.getRequestURI(), ex);
         ProblemDetail problem = buildProblem(
@@ -346,6 +414,10 @@ public class GlobalExceptionHandler {
         return new FieldErrorDetail(error.getField(), safeMessage(error.getDefaultMessage()));
     }
 
+    private static FieldErrorDetail toObjectErrorDetail(ObjectError error) {
+        return new FieldErrorDetail(error.getObjectName(), safeMessage(error.getDefaultMessage()));
+    }
+
     private static String safeMessage(String message) {
         return (message == null || message.isBlank()) ? "Invalid value" : message;
     }
@@ -366,7 +438,7 @@ public class GlobalExceptionHandler {
         }
     }
 
-    private static String resolveCorrelationId(HttpServletRequest request, HttpServletResponse response) {
+    private static String resolveCorrelationId(HttpServletResponse response) {
         String mdcCorrelationId = MDC.get(CorrelationIdFilter.MDC_KEY);
         if (mdcCorrelationId != null && !mdcCorrelationId.isBlank()) {
             return mdcCorrelationId;

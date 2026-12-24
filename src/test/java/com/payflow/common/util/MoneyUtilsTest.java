@@ -64,7 +64,14 @@ class MoneyUtilsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1000000000000000.0000", "1E+20", "1E+1000", "-1000000000000000"})
+    @ValueSource(strings = {
+            "1000000000000000.0000",
+            "1E+20",
+            "1E+1000",
+            "-1000000000000000",
+            "1E+2147483647",
+            "-1E+2147483647"
+    })
     void normalizeRejectsValuesExceedingNumeric19Scale4(String value) {
         assertThatThrownBy(() -> MoneyUtils.normalize(new BigDecimal(value)))
                 .isInstanceOf(IllegalArgumentException.class)

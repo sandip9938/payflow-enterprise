@@ -12,12 +12,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.payflow.common.web.CorrelationIdFilter;
+import jakarta.validation.Constraint;
+import jakarta.validation.ConstraintValidator;
+import jakarta.validation.ConstraintValidatorContext;
+import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Payload;
 import jakarta.validation.Valid;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.math.BigDecimal;
 import java.util.Set;
 import java.util.UUID;
@@ -36,6 +47,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @WebMvcTest(controllers = GlobalExceptionHandlerWebMvcTest.TestController.class)
 @Import({
@@ -161,6 +173,72 @@ class GlobalExceptionHandlerWebMvcTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.correlationId").exists())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.fieldErrors.length()").value(1))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("secretNote"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("must not be blank"));
+    }
+
+    @Test
+    void globalValidationErrorReturns400ProblemDetailWithObjectError() throws Exception {
+        mockMvc.perform(post("/test-errors/global-validate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"start": 10, "end": 5}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.correlationId").exists())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.fieldErrors.length()").value(1))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("rangeRequest"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("start must be less than or equal to end"));
+    }
+
+    @Test
+    void unsupportedMediaTypeReturns415ProblemDetail() throws Exception {
+        mockMvc.perform(post("/test-errors/validate")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("plain text body"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/unsupported-media-type"))
+                .andExpect(jsonPath("$.title").value("Unsupported Media Type"))
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.errorCode").value("UNSUPPORTED_MEDIA_TYPE"))
+                .andExpect(jsonPath("$.detail").value("The request content type is not supported."))
+                .andExpect(jsonPath("$.correlationId").exists())
+                .andExpect(jsonPath("$.timestamp").exists());
+    }
+
+    @Test
+    void notAcceptableReturns406ProblemDetail() throws Exception {
+        mockMvc.perform(get("/test-errors/json")
+                        .accept(MediaType.APPLICATION_XML))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/not-acceptable"))
+                .andExpect(jsonPath("$.title").value("Not Acceptable"))
+                .andExpect(jsonPath("$.status").value(406))
+                .andExpect(jsonPath("$.errorCode").value("NOT_ACCEPTABLE"))
+                .andExpect(jsonPath("$.detail").value("The requested response media type is not supported."))
+                .andExpect(jsonPath("$.correlationId").exists())
+                .andExpect(jsonPath("$.timestamp").exists());
+    }
+
+    @Test
+    void missingRequestPartReturns400ProblemDetail() throws Exception {
+        mockMvc.perform(get("/test-errors/missing-part"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/missing-request-part"))
+                .andExpect(jsonPath("$.title").value("Missing Request Part"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.errorCode").value("MISSING_REQUEST_PART"))
+                .andExpect(jsonPath("$.detail").value(containsString("file")))
+                .andExpect(jsonPath("$.correlationId").exists())
                 .andExpect(jsonPath("$.timestamp").exists());
     }
 
@@ -276,6 +354,28 @@ class GlobalExceptionHandlerWebMvcTest {
                 .andExpect(content().string(not(containsString("at com.payflow"))));
     }
 
+    @Target(ElementType.TYPE)
+    @Retention(RetentionPolicy.RUNTIME)
+    @Constraint(validatedBy = ValidRangeValidator.class)
+    @interface ValidRange {
+        String message() default "start must be less than or equal to end";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    static class ValidRangeValidator implements ConstraintValidator<ValidRange, RangeRequest> {
+        @Override
+        public boolean isValid(RangeRequest value, ConstraintValidatorContext context) {
+            return value == null || value.start() <= value.end();
+        }
+    }
+
+    @ValidRange
+    record RangeRequest(int start, int end) {
+    }
+
     record SampleRequest(
             @NotNull @DecimalMin("0.01") BigDecimal amount,
             @NotBlank String secretNote
@@ -291,8 +391,18 @@ class GlobalExceptionHandlerWebMvcTest {
             return "ok";
         }
 
+        @GetMapping(value = "/json", produces = MediaType.APPLICATION_JSON_VALUE)
+        SampleRequest json() {
+            return new SampleRequest(new BigDecimal("10.00"), "ok");
+        }
+
         @PostMapping("/validate")
         String validate(@Valid @RequestBody SampleRequest request) {
+            return "valid";
+        }
+
+        @PostMapping("/global-validate")
+        String globalValidate(@Valid @RequestBody RangeRequest request) {
             return "valid";
         }
 
@@ -306,9 +416,18 @@ class GlobalExceptionHandlerWebMvcTest {
             return String.valueOf(count);
         }
 
+        @GetMapping("/missing-part")
+        String missingPart() throws MissingServletRequestPartException {
+            throw new MissingServletRequestPartException("file");
+        }
+
         @GetMapping("/constraint-violation")
         String constraintViolation() {
-            throw new ConstraintViolationException("constraint failed", Set.of());
+            SampleRequest invalid = new SampleRequest(new BigDecimal("10.00"), "   ");
+            try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+                Set<ConstraintViolation<SampleRequest>> violations = factory.getValidator().validate(invalid);
+                throw new ConstraintViolationException("constraint failed", violations);
+            }
         }
 
         @GetMapping("/forbidden")

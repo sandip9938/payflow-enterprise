@@ -48,7 +48,7 @@ public final class MoneyUtils {
         if (amount.signum() == 0) {
             return ZERO;
         }
-        int integerDigits = amount.precision() - amount.scale();
+        long integerDigits = (long) amount.precision() - amount.scale();
         if (integerDigits > MAX_INTEGER_DIGITS) {
             throw new IllegalArgumentException(
                     label + " exceeds maximum precision of NUMERIC(" + MAX_PRECISION + ", " + SCALE + ")");
