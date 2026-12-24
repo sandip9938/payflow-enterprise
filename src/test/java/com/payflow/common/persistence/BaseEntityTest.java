@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.MappedSuperclass;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
@@ -26,17 +29,33 @@ class BaseEntityTest {
     }
 
     @Test
-    void onUpdateAdvancesUpdatedAtWithoutChangingCreatedAt() throws InterruptedException {
+    void onUpdateAdvancesUpdatedAtWithoutChangingCreatedAt() {
         TestEntity entity = new TestEntity();
         entity.onCreate();
         Instant initialCreatedAt = entity.getCreatedAt();
         Instant initialUpdatedAt = entity.getUpdatedAt();
 
-        Thread.sleep(5);
+        awaitClockAdvancePast(initialUpdatedAt);
         entity.onUpdate();
 
         assertThat(entity.getCreatedAt()).isEqualTo(initialCreatedAt);
-        assertThat(entity.getUpdatedAt()).isAfterOrEqualTo(initialUpdatedAt);
+        assertThat(entity.getUpdatedAt()).isAfter(initialUpdatedAt);
+    }
+
+    @Test
+    void lifecycleCallbacksAreAnnotatedWithPrePersistAndPreUpdate() throws NoSuchMethodException {
+        assertThat(BaseEntity.class.getDeclaredMethod("onCreate").isAnnotationPresent(PrePersist.class)).isTrue();
+        assertThat(BaseEntity.class.getDeclaredMethod("onUpdate").isAnnotationPresent(PreUpdate.class)).isTrue();
+    }
+
+    private static void awaitClockAdvancePast(Instant reference) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(1).toNanos();
+        while (!Instant.now().isAfter(reference)) {
+            if (System.nanoTime() - deadline >= 0) {
+                throw new AssertionError("System clock did not advance past " + reference + " within 1 second");
+            }
+            Thread.onSpinWait();
+        }
     }
 
     @Test

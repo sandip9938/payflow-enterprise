@@ -46,5 +46,8 @@ class FlywayMigrationIntegrationTest extends AbstractIntegrationTest {
     void jpaUsesStrictValidationAndDisablesOpenInView() {
         assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
         assertThat(environment.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
+        assertThat(environment.getProperty("spring.jpa.properties.hibernate.jdbc.time_zone")).isEqualTo("UTC");
+        assertThat(environment.getProperty("spring.flyway.baseline-on-migrate")).isEqualTo("false");
+        assertThat(environment.getProperty("spring.flyway.validate-on-migrate")).isEqualTo("true");
     }
 }
