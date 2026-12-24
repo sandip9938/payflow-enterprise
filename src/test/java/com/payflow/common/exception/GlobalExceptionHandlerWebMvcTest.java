@@ -35,9 +35,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,11 +56,23 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 
 @WebMvcTest(controllers = GlobalExceptionHandlerWebMvcTest.TestController.class)
 @Import({
+        GlobalExceptionHandlerWebMvcTest.TestSecurityConfig.class,
         GlobalExceptionHandlerWebMvcTest.TestController.class,
         GlobalExceptionHandler.class,
         CorrelationIdFilter.class
 })
 class GlobalExceptionHandlerWebMvcTest {
+
+    @TestConfiguration
+    static class TestSecurityConfig {
+        @Bean
+        SecurityFilterChain testFilterChain(HttpSecurity http) throws Exception {
+            return http
+                    .csrf(AbstractHttpConfigurer::disable)
+                    .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                    .build();
+        }
+    }
 
     private static final String CORRELATION_HEADER = CorrelationIdFilter.CORRELATION_ID_HEADER;
 
