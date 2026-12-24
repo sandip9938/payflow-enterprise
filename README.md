@@ -1,6 +1,6 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** **Issue #1** project skeleton complete — Next: **Issue #2**
+> **Status:** **Issue #2** PostgreSQL, Spring Data JPA, Flyway, and Testcontainers base implemented (under review)
 > **Architecture:** Modular Monolith · Double-Entry Ledger · Transactional Outbox  
 > **Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7)
 
@@ -43,7 +43,7 @@
 ### Prerequisites
 
 - **Java 21 LTS** (`JAVA_HOME` configured)
-- **Docker & Docker Compose** (optional for running Issue #1 tests, required for local PostgreSQL 16)
+- **Docker & Docker Compose** (required to run `./mvnw clean verify` / `.\mvnw.cmd clean verify` via Testcontainers PostgreSQL 16, as well as local PostgreSQL 16)
 - Maven is **not** required globally — use the included Maven Wrapper (`./mvnw` or `.\mvnw.cmd`).
 
 ### 1. Start Local PostgreSQL 16

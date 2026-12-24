@@ -7,3 +7,4 @@ logging:
   level:
     root: WARN
     com.payflow: INFO
+    org.flywaydb: INFO
