@@ -1,0 +1,50 @@
+# Git & CI
+.git
+.github
+.gitignore
+.gitattributes
+.editorconfig
+.dockerignore
+
+# Build output
+target/
+out/
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+
+# Tests (executed in CI via ./mvnw -B verify)
+src/test/
+
+# Docker & Compose
+docker/
+docker-compose*.yml
+
+# Docs & Markdown
+docs/
+README.md
+*.md
+
+# IDEs
+.idea/
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+*.iws
+*.iml
+*.ipr
+.springBeans
+.sts4-cache/
+
+# Logs, Env & Secrets
+*.log
+logs/
+.env
+.env.*
+*.pem
+*.key
+
+# OS
+.DS_Store
+Thumbs.db
