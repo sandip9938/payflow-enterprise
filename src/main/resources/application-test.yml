@@ -8,3 +8,9 @@ logging:
     root: WARN
     com.payflow: INFO
     org.flywaydb: INFO
+
+payflow:
+  security:
+    jwt:
+      # Test-only Base64-encoded >= 256-bit key; never used outside automated tests.
+      secret: ${JWT_SECRET:cGF5Zmxvdy10ZXN0LW9ubHktand0LXNlY3JldC1rZXktbm90LWZvci1wcm9kIQ==}

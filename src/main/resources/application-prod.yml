@@ -31,3 +31,10 @@ logging:
   level:
     root: INFO
     com.payflow: INFO
+
+payflow:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+      issuer: ${JWT_ISSUER:payflow-enterprise}
+      access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}

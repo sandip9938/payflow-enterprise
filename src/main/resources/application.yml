@@ -37,3 +37,9 @@ management:
   info:
     env:
       enabled: false
+
+payflow:
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER:payflow-enterprise}
+      access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}

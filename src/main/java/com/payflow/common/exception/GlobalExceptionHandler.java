@@ -16,11 +16,14 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.validation.method.ParameterValidationResult;
@@ -341,6 +344,49 @@ public class GlobalExceptionHandler {
                 request
         );
         return toResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleAuthenticationException(
+            AuthenticationException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String correlationId = resolveCorrelationId(response);
+        log.warn("Authentication failed [correlationId={}, path={}]",
+                correlationId, request.getRequestURI());
+        ProblemDetail problem = buildProblem(
+                HttpStatus.UNAUTHORIZED,
+                "Unauthorized",
+                "Authentication is required to access this resource.",
+                "UNAUTHORIZED",
+                correlationId,
+                request
+        );
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer realm=\"payflow\"")
+                .body(problem);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetail> handleAccessDenied(
+            AccessDeniedException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String correlationId = resolveCorrelationId(response);
+        log.warn("Access denied [correlationId={}, path={}]",
+                correlationId, request.getRequestURI());
+        ProblemDetail problem = buildProblem(
+                HttpStatus.FORBIDDEN,
+                ForbiddenOperationException.DEFAULT_TITLE,
+                "You do not have permission to access this resource.",
+                ForbiddenOperationException.DEFAULT_ERROR_CODE,
+                correlationId,
+                request
+        );
+        return toResponse(HttpStatus.FORBIDDEN, problem);
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)

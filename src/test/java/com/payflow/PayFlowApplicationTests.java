@@ -1,5 +1,6 @@
 package com.payflow;
 
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,8 +29,21 @@ class PayFlowApplicationTests extends AbstractIntegrationTest {
     }
 
     @Test
-    void actuatorInfoReturnsOk() throws Exception {
+    void actuatorHealthReadinessReturnsUp() throws Exception {
+        mockMvc.perform(get("/actuator/health/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void actuatorInfoRequiresAuthentication() throws Exception {
         mockMvc.perform(get("/actuator/info"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void actuatorInfoReturnsOkWhenAuthenticated() throws Exception {
+        mockMvc.perform(get("/actuator/info").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isOk());
     }
 }
