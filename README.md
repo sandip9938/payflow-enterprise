@@ -1,6 +1,6 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** **Issue #2** PostgreSQL, Spring Data JPA, Flyway, and Testcontainers base implemented (under review)
+> **Status:** **Issue #4** GitHub Actions CI pipeline and multi-stage non-root Dockerfile implemented (in progress)
 > **Architecture:** Modular Monolith · Double-Entry Ledger · Transactional Outbox  
 > **Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7)
 
@@ -112,3 +112,38 @@ curl http://localhost:8080/actuator/health
 ```
 
 Probe endpoints are also available at `/actuator/health/liveness` and `/actuator/health/readiness`.
+
+### 5. Build & Run with Docker
+
+The multi-stage image (`docker/Dockerfile`) compiles with Eclipse Temurin JDK 21, extracts Spring Boot layers, and runs on Eclipse Temurin JRE 21 as non-root user `payflow` (`10001:10001`) with a built-in readiness `HEALTHCHECK`:
+
+```bash
+docker build -f docker/Dockerfile -t payflow-enterprise:local .
+```
+
+Run the container against a reachable PostgreSQL 16 instance (for example, using the `prod` profile env vars):
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/payflow \
+  -e DB_USERNAME=payflow \
+  -e DB_PASSWORD=payflow_dev_secret \
+  payflow-enterprise:local
+```
+
+Verify the runtime user is non-root:
+
+```bash
+docker run --rm --entrypoint id payflow-enterprise:local
+# uid=10001(payflow) gid=10001(payflow) groups=10001(payflow)
+```
+
+---
+
+## CI Pipeline
+
+`.github/workflows/ci.yml` runs automatically on pushes and pull requests targeting `develop` and `main`:
+
+1. **Build & Verify (`JDK 21`)** — Checks out the repo, sets up Eclipse Temurin JDK 21 with Maven caching, runs `./mvnw -B verify` (unit tests + Testcontainers PostgreSQL 16 integration tests), and uploads Surefire/Failsafe reports on failure.
+2. **Docker Image Build & Non-Root Check** — Builds `docker/Dockerfile` and verifies that the container runtime UID is non-root (`!= 0`).
