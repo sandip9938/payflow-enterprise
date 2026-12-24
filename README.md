@@ -1,6 +1,6 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** Architecture & Project Planning Complete — Implementation starting with **Issue #1**  
+> **Status:** **Issue #1** project skeleton complete — Next: **Issue #2**
 > **Architecture:** Modular Monolith · Double-Entry Ledger · Transactional Outbox  
 > **Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7)
 
