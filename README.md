@@ -91,6 +91,9 @@ The default profile is `dev`. Override it with `SPRING_PROFILES_ACTIVE` (`dev`, 
 
 # Production profile example
 SPRING_PROFILES_ACTIVE=prod ./mvnw spring-boot:run
+
+# Windows PowerShell (prod profile)
+$env:SPRING_PROFILES_ACTIVE="prod"; .\mvnw.cmd spring-boot:run
 ```
 
 ### 4. Verify Health Endpoint
@@ -101,10 +104,11 @@ Actuator exposes only `health` and `info` (`prod` hides sensitive health details
 curl http://localhost:8080/actuator/health
 ```
 
-Expected response:
+- Default `dev` profile (`show-details: always`, `probes.enabled: true`) returns `status: "UP"` along with `groups` (`liveness`, `readiness`) and `components`.
+- `prod` profile (`show-details: never`) returns:
 
 ```json
-{
-  "status": "UP"
-}
+{"status":"UP","groups":["liveness","readiness"]}
 ```
+
+Probe endpoints are also available at `/actuator/health/liveness` and `/actuator/health/readiness`.
