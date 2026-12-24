@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM eclipse-temurin:21-jdk-jammy AS builder
+FROM eclipse-temurin:21-jdk-jammy@sha256:22f88be5b263ffcbe2e2d70eeea13478a6010736146194f0bfb7f68d91d5bbf1 AS builder
 
 WORKDIR /workspace
 
@@ -20,7 +20,7 @@ RUN ./mvnw -B -ntp package -Dmaven.test.skip=true \
     && mv target/payflow-enterprise-*.jar /workspace/app.jar \
     && java -Djarmode=tools -jar /workspace/app.jar extract --layers --launcher --destination /workspace/extracted
 
-FROM eclipse-temurin:21-jre-jammy AS runtime
+FROM eclipse-temurin:21-jre-jammy@sha256:c49679030e6d840bd2ec87f6f0fe4bef44f788db4b80128c2b09f71563aa1a7f AS runtime
 
 LABEL org.opencontainers.image.title="payflow-enterprise" \
       org.opencontainers.image.description="Enterprise FinTech Digital Wallet, Double-Entry Ledger, and Merchant Payment Orchestration Platform" \
