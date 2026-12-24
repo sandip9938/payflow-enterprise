@@ -108,6 +108,9 @@ public class JwtTokenService {
         String tokenId = parseTokenId(claims.getId());
         Instant issuedAt = requireInstant(claims.getIssuedAt(), "iat");
         Instant expiresAt = requireInstant(claims.getExpiration(), "exp");
+        if (!expiresAt.isAfter(issuedAt)) {
+            throw InvalidJwtException.invalid("Authentication token has an invalid validity window.");
+        }
         Set<RoleName> roles = parseRoles(claims.get(CLAIM_ROLES));
 
         return new JwtPrincipal(userId, roles, tokenId, issuedAt, expiresAt);

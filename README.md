@@ -1,6 +1,6 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** **Issue #4** GitHub Actions CI pipeline and multi-stage non-root Dockerfile implemented (under review)
+> **Status:** **Issue #6** Spring Security 6 JWT utility, BCrypt(12), and deny-by-default filter chain implemented (under review)
 > **Architecture:** Modular Monolith · Double-Entry Ledger · Transactional Outbox  
 > **Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7)
 
@@ -89,11 +89,11 @@ The default profile is `dev`. Override it with `SPRING_PROFILES_ACTIVE` (`dev`, 
 # Windows PowerShell
 .\mvnw.cmd spring-boot:run
 
-# Production profile example
-SPRING_PROFILES_ACTIVE=prod ./mvnw spring-boot:run
+# Production profile example (JWT_SECRET must be a Base64-encoded >= 256-bit key, e.g. generated with `openssl rand -base64 32`)
+SPRING_PROFILES_ACTIVE=prod JWT_SECRET="<base64-encoded-256-bit-secret>" ./mvnw spring-boot:run
 
 # Windows PowerShell (prod profile)
-$env:SPRING_PROFILES_ACTIVE="prod"; .\mvnw.cmd spring-boot:run
+$env:SPRING_PROFILES_ACTIVE="prod"; $env:JWT_SECRET="<base64-encoded-256-bit-secret>"; .\mvnw.cmd spring-boot:run
 ```
 
 ### 4. Verify Health Endpoint
@@ -121,7 +121,7 @@ The multi-stage image (`docker/Dockerfile`) compiles with Eclipse Temurin JDK 21
 docker build -f docker/Dockerfile -t payflow-enterprise:local .
 ```
 
-Run the container against the local Docker Compose PostgreSQL 16 instance (`payflow_dev_secret` below is strictly the local Compose default — never use it in real production environments):
+Run the container against the local Docker Compose PostgreSQL 16 instance (`payflow_dev_secret` below is strictly the local Compose default — never use it in real production environments, and always supply a freshly generated `JWT_SECRET` via `openssl rand -base64 32` rather than any dev/test default):
 
 ```bash
 # macOS / Windows (Docker Desktop — host.docker.internal resolves automatically)
@@ -130,6 +130,7 @@ docker run --rm -p 8080:8080 \
   -e DB_URL=jdbc:postgresql://host.docker.internal:5432/payflow \
   -e DB_USERNAME=payflow \
   -e DB_PASSWORD=payflow_dev_secret \
+  -e JWT_SECRET="<base64-encoded-256-bit-secret>" \
   payflow-enterprise:local
 ```
 
@@ -143,6 +144,7 @@ docker run --rm -p 8080:8080 \
   -e DB_URL=jdbc:postgresql://payflow-postgres:5432/payflow \
   -e DB_USERNAME=payflow \
   -e DB_PASSWORD=payflow_dev_secret \
+  -e JWT_SECRET="<base64-encoded-256-bit-secret>" \
   payflow-enterprise:local
 ```
 

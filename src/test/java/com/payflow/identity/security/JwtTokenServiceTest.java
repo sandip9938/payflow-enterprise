@@ -240,6 +240,41 @@ class JwtTokenServiceTest {
     }
 
     @Test
+    void rejectsTokenWhoseExpirationIsNotAfterIssuedAt() {
+        Instant now = Instant.parse("2026-12-24T12:00:00Z");
+        SecretKey key = Keys.hmacShaKeyFor(PRIMARY_KEY_BYTES);
+        JwtTokenService service = new JwtTokenService(properties(PRIMARY_SECRET), Clock.fixed(now, ZoneOffset.UTC));
+
+        String equalWindowToken = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(UUID.randomUUID().toString())
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(now.plusSeconds(60)))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .claim(JwtTokenService.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(key, Jwts.SIG.HS256)
+                .compact();
+        assertThatThrownBy(() -> service.parseAndValidate(equalWindowToken))
+                .isInstanceOf(InvalidJwtException.class)
+                .satisfies(ex -> assertThat(((InvalidJwtException) ex).getErrorCode())
+                        .isEqualTo(InvalidJwtException.CODE_INVALID_TOKEN));
+
+        String invertedWindowToken = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(UUID.randomUUID().toString())
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(now.plusSeconds(60)))
+                .expiration(Date.from(now.plusSeconds(30)))
+                .claim(JwtTokenService.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(key, Jwts.SIG.HS256)
+                .compact();
+        assertThatThrownBy(() -> service.parseAndValidate(invertedWindowToken))
+                .isInstanceOf(InvalidJwtException.class)
+                .satisfies(ex -> assertThat(((InvalidJwtException) ex).getErrorCode())
+                        .isEqualTo(InvalidJwtException.CODE_INVALID_TOKEN));
+    }
+
+    @Test
     void rejectsNullOrBlankToken() {
         JwtTokenService service = new JwtTokenService(properties(PRIMARY_SECRET), Clock.systemUTC());
 
