@@ -12,6 +12,7 @@ CREATE TABLE users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uk_users_email UNIQUE (email),
     CONSTRAINT chk_users_email_not_blank CHECK (btrim(email) <> ''),
+    CONSTRAINT chk_users_email_normalized CHECK (email = LOWER(btrim(email))),
     CONSTRAINT chk_users_password_hash_not_blank CHECK (btrim(password_hash) <> ''),
     CONSTRAINT chk_users_full_name_not_blank CHECK (btrim(full_name) <> ''),
     CONSTRAINT chk_users_status CHECK (status IN ('ACTIVE', 'SUSPENDED'))
@@ -48,6 +49,7 @@ CREATE TABLE refresh_tokens (
     CONSTRAINT uk_refresh_tokens_token_hash UNIQUE (token_hash),
     CONSTRAINT chk_refresh_tokens_token_hash_sha256 CHECK (token_hash ~ '^[0-9a-f]{64}$'),
     CONSTRAINT chk_refresh_tokens_not_self_replaced CHECK (replaced_by_id IS NULL OR replaced_by_id <> id),
+    CONSTRAINT chk_refresh_tokens_replaced_is_revoked CHECK (replaced_by_id IS NULL OR revoked_at IS NOT NULL),
     CONSTRAINT fk_refresh_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT fk_refresh_tokens_replaced_by FOREIGN KEY (replaced_by_id) REFERENCES refresh_tokens (id) ON DELETE SET NULL
 );

@@ -134,8 +134,17 @@ public class RefreshToken {
         if (replacement == this || (this.id != null && this.id.equals(replacement.getId()))) {
             throw new IllegalArgumentException("refresh token cannot replace itself");
         }
+        if (!this.familyId.equals(replacement.getFamilyId())) {
+            throw new IllegalArgumentException("replacement token must belong to the same token family");
+        }
+        if (!Objects.equals(this.user, replacement.getUser())) {
+            throw new IllegalArgumentException("replacement token must belong to the same user");
+        }
         if (this.replacedBy != null) {
             throw new IllegalStateException("refresh token has already been replaced");
+        }
+        if (isRevoked()) {
+            throw new IllegalStateException("refresh token is already revoked");
         }
         this.replacedBy = replacement;
         revoke(revokedAt);

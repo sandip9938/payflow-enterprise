@@ -144,7 +144,21 @@ class IdentityRepositoryIntegrationTest extends AbstractIntegrationTest {
         assertThatThrownBy(() -> jdbcTemplate.update(
                 """
                 INSERT INTO users (email, password_hash, full_name, status)
-                VALUES ('carol@payflow.dev', '$2a$12$hash4', 'Carol', 'UNKNOWN')
+                VALUES ('MixedCase@PayFlow.Dev', '$2a$12$hash4', 'Mixed Case', 'ACTIVE')
+                """))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                """
+                INSERT INTO users (email, password_hash, full_name, status)
+                VALUES (' bob2@payflow.dev ', '$2a$12$hash5', 'Padded Email', 'ACTIVE')
+                """))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                """
+                INSERT INTO users (email, password_hash, full_name, status)
+                VALUES ('carol@payflow.dev', '$2a$12$hash6', 'Carol', 'UNKNOWN')
                 """))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -194,6 +208,8 @@ class IdentityRepositoryIntegrationTest extends AbstractIntegrationTest {
 
         RefreshToken token = refreshTokenRepository.saveAndFlush(
                 new RefreshToken(user, familyId, HASH_1, expiresAt));
+        RefreshToken replacement = refreshTokenRepository.saveAndFlush(
+                new RefreshToken(user, familyId, HASH_2, expiresAt));
 
         RefreshToken duplicate = new RefreshToken(user, UUID.randomUUID(), HASH_1, expiresAt);
         assertThatThrownBy(() -> refreshTokenRepository.saveAndFlush(duplicate))
@@ -210,6 +226,12 @@ class IdentityRepositoryIntegrationTest extends AbstractIntegrationTest {
 
         assertThatThrownBy(() -> jdbcTemplate.update(
                 "UPDATE refresh_tokens SET replaced_by_id = id WHERE id = ?",
+                token.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE refresh_tokens SET replaced_by_id = ? WHERE id = ?",
+                replacement.getId(),
                 token.getId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }

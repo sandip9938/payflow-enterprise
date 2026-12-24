@@ -132,4 +132,37 @@ class IdentityDomainTest {
         assertThatThrownBy(() -> original.markReplacedBy(third, now.plusSeconds(60)))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    void refreshTokenRejectsCrossFamilyCrossUserAndAlreadyRevokedReplacement() {
+        User alice = new User("alice@payflow.dev", "hash", "Alice");
+        User bob = new User("bob@payflow.dev", "hash", "Bob");
+        UUID familyId = UUID.randomUUID();
+        UUID otherFamilyId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-24T12:00:00Z");
+
+        RefreshToken original = new RefreshToken(alice, familyId, HASH_A, now.plusSeconds(600));
+        RefreshToken wrongFamily = new RefreshToken(alice, otherFamilyId, HASH_B, now.plusSeconds(1200));
+        RefreshToken wrongUser = new RefreshToken(bob, familyId, HASH_B, now.plusSeconds(1200));
+        RefreshToken validReplacement = new RefreshToken(alice, familyId, HASH_C, now.plusSeconds(1200));
+
+        assertThatThrownBy(() -> original.markReplacedBy(wrongFamily, now))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("same token family");
+        assertThat(original.isRevoked()).isFalse();
+        assertThat(original.getReplacedBy()).isNull();
+
+        assertThatThrownBy(() -> original.markReplacedBy(wrongUser, now))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("same user");
+        assertThat(original.isRevoked()).isFalse();
+        assertThat(original.getReplacedBy()).isNull();
+
+        original.revoke(now);
+        assertThatThrownBy(() -> original.markReplacedBy(validReplacement, now.plusSeconds(30)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already revoked");
+        assertThat(original.getReplacedBy()).isNull();
+        assertThat(original.getRevokedAt()).isEqualTo(now);
+    }
 }
