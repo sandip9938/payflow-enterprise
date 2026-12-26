@@ -16,11 +16,10 @@
 | #23 | `services/payment-service` (outbox publisher) + `services/notification-webhook-service` (consumer/delivery) | `8083` / `8085` | `payflow_payment` / `payflow_webhook` |
 | #24 – #27 | `services/payment-service` (risk/audit) + `services/wallet-ledger-service` (reconciliation) + platform docs | `8082` / `8083` | `payflow_ledger` / `payflow_payment` |
 | #28 – #30, #37 – #41 | Angular 18+ Frontend *(start after backend milestones complete)* | `4200` | Calls `api-gateway` (`:8080`) |
-| #42 – #45 | `docs/` (Technical BA, Analytics & UAT Pack) | — | — |
 
 ---
 
-## Phase 4: Development Roadmap (8 Milestones)
+## Phase 4: Development Roadmap (7 Milestones)
 
 ```mermaid
 flowchart LR
@@ -30,7 +29,6 @@ flowchart LR
     M4 --> M5["M5: Merchant Platform, Refunds & Outbox (#19-#23)"]
     M5 --> M6["M6: Risk, Audit, Reconciliation & Release (#24-#27)"]
     M6 --> M7["M7: Angular Portal & Final Delivery (#28-#30, #37-#41)"]
-    M6 --> M8["M8: Technical BA, Analytics & UAT (#42-#45)"]
 ```
 
 | Milestone | Target Outcome | Issues | Exit Gate |
@@ -42,7 +40,6 @@ flowchart LR
 | **M5: Merchant Platform, Refunds & Outbox** | Merchant onboarding, hashed API keys, S2S payments, refunds, settlements, transactional outbox + HMAC webhooks | #19 – #23 | End-to-end payment → outbox → signed webhook delivery verified |
 | **M6: Risk, Audit, Reconciliation & Release** | Velocity limits, risk alerts, audit logs, reconciliation job, OpenAPI polish, Docker image, README & resume pack | #24 – #27 | Reconciliation proves `SUM(DEBIT) == SUM(CREDIT)` & zero drift; full CI green |
 | **M7: Angular Frontend & Final Demo** | Angular 18+ Dark/Light portal (Marketing landing, Customer Wallet, Payments/KYC, Merchant Console, Admin Ops), E2E | #28 – #30, #37 – #41 | Live backend + Angular integrated via Docker Compose |
-| **M8: Technical BA, Analytics & UAT Pack** | BRD, FRD, Business Rules, RACI/RAID, Swimlane flows, Edge-Case & Compliance notes, RTM, Gherkin stories, API Data Mapping, PostgreSQL KPI SQL & UAT Sign-off | #42 – #45 | All docs aligned with verified schema/APIs; KPI SQL executed against real PostgreSQL 16 |
 
 ---
 
@@ -85,14 +82,14 @@ main (production-ready releases only)
 | | `type:testing` | `#5319e7` | Concurrency, integration, QA suites |
 | | `type:docs` | `#0075ca` | Documentation, OpenAPI, diagrams |
 | | `type:bug` | `#b60205` | Defect fix |
-| **Module** | `mod:common`, `mod:identity`, `mod:kyc`, `mod:account`, `mod:ledger`, `mod:payment`, `mod:merchant`, `mod:risk`, `mod:outbox`, `mod:audit`, `mod:frontend`, `mod:devops`, `mod:ba` | `#c5def5` / `#1d76db` | Domain module ownership |
+| **Module** | `mod:common`, `mod:identity`, `mod:kyc`, `mod:account`, `mod:ledger`, `mod:payment`, `mod:merchant`, `mod:risk`, `mod:outbox`, `mod:audit`, `mod:frontend`, `mod:devops` | `#c5def5` | Domain module ownership |
 | **Priority** | `priority:critical`, `priority:high`, `priority:medium`, `priority:low` | `#e99695` / `#f9d0c4` | Delivery priority |
 
 ---
 
-## Phase 5: Complete Small GitHub Issues Backlog (39 Issues)
+## Phase 5: Complete Small GitHub Issues Backlog (35 Issues)
 
-> Tracked live on GitHub (`sandip9938/payflow-enterprise`) across 8 Milestones (note: GitHub PRs `#31–#36` share the repository sequence, so extra M7 UI issues are `#37–#41` and M8 Technical BA issues are `#42–#45`).
+> Tracked live on GitHub (`sandip9938/payflow-enterprise`) across 7 Milestones (note: GitHub PRs `#31–#36` share the repository sequence, so extra M7 UI issues are `#37–#41`).
 
 ### Milestone 1 — Foundation & Infrastructure
 
@@ -444,63 +441,15 @@ main (production-ready releases only)
 
 ---
 
-### Milestone 8 — Technical BA, Analytics & UAT Pack *(Dual-Track TBA Portfolio)*
-
-#### Issue #42: Create BRD, FRD, Business Rules Catalog, RACI & RAID log
-- **Objective:** Produce formal requirements artifacts defining business goals (`BG-XX`), scope boundaries, explicit business rules (`BR-XX`), stakeholder RACI ownership, and RAID/CR governance logs.
-- **Business Requirements:** Single unambiguous source of truth separating business rules from technical implementation.
-- **Technical Requirements:** Markdown docs under `docs/ba/` with unique stable IDs (`BG-XX`, `FR-XX`, `BR-XX`, `CR-XX`, `R-XX`/`A-XX`/`I-XX`/`D-XX`).
-- **Implementation Scope:** `docs/ba/BRD.md`, `docs/ba/FRD-business-rules.md`, `docs/ba/RACI-RAID-log.md`. Zero backend code changes.
-- **Dependencies:** None for baseline draft; refine after M2–M6 so every rule matches verified code.
-- **Expected Files/Modules:** `docs/ba/BRD.md`, `docs/ba/FRD-business-rules.md`, `docs/ba/RACI-RAID-log.md`.
-- **Acceptance Criteria:** Unique stable IDs for all goals/rules; explicit In-Scope vs Out-of-Scope (v2 deferred items); complete RACI matrix; ≥6 real FinTech risks with mitigations.
-- **Testing Requirements:** Review confirming alignment with `docs/architecture.md` and implemented behavior.
-- **Definition of Done:** Reviewed, clean `git diff`, PR targeting `develop`, merged only after explicit approval.
-
-#### Issue #43: Create swimlane process flows, edge-case matrix & compliance notes
-- **Objective:** Document end-to-end As-Is vs To-Be Mermaid workflows, exhaustive failure/edge-case rules, and conceptual FinTech compliance controls.
-- **Business Requirements:** Minimize missed edge cases in QA/UAT and showcase KYC/AML, PII masking, auditability, and PCI-DSS scope awareness.
-- **Technical Requirements:** GitHub-rendered Mermaid diagrams for 4 core flows + tabular Edge-Case Matrix + conceptual compliance notes (clearly marked conceptual, not legal advice).
-- **Implementation Scope:** `docs/ba/process-flows.md`, `docs/ba/edge-case-matrix.md`, `docs/ba/compliance-notes.md`.
-- **Dependencies:** Issue #42.
-- **Expected Files/Modules:** `docs/ba/process-flows.md`, `docs/ba/edge-case-matrix.md`, `docs/ba/compliance-notes.md`.
-- **Acceptance Criteria:** 4 valid Mermaid flows; ≥15 FinTech failure scenarios mapped to HTTP/error codes & ledger impact; PII/secret/PCI-DSS rationale documented.
-- **Testing Requirements:** Mermaid render verification + error-code cross-check against `docs/architecture.md`.
-- **Definition of Done:** Reviewed, clean `git diff`, PR targeting `develop`, merged only after explicit approval.
-
-#### Issue #44: Create RTM, Gherkin user stories & API source-to-target data mapping
-- **Objective:** Trace business goals end-to-end to requirements, GitHub issues, API endpoints, DB columns, and test cases via RTM, BDD Gherkin (`Given/When/Then`) stories, and API Data Mapping.
-- **Business Requirements:** Enable complete impact analysis when business rules change.
-- **Technical Requirements:** Markdown tables connecting `BG-XX → FR/BR-XX → Issue # → Endpoint → DB Table.Column → Error Code → Test → Status`; Gherkin happy/negative/boundary stories; payload-to-column mapping.
-- **Implementation Scope:** `docs/ba/RTM.md`, `docs/ba/user-stories-gherkin.md`, `docs/ba/api-data-mapping.md`.
-- **Dependencies:** Issue #42, Issue #43 (best finalized after M6).
-- **Expected Files/Modules:** `docs/ba/RTM.md`, `docs/ba/user-stories-gherkin.md`, `docs/ba/api-data-mapping.md`.
-- **Acceptance Criteria:** Traces `FR-01`–`FR-13`; positive/negative/boundary Gherkin scenarios; full field/type/validation/masking/webhook mapping; zero fabricated `Passed` statuses.
-- **Testing Requirements:** Cross-check against Flyway migrations, OpenAPI schema, and test classes.
-- **Definition of Done:** Reviewed, clean `git diff`, PR targeting `develop`, merged only after explicit approval.
-
-#### Issue #45: Create PostgreSQL KPI SQL analytics pack & UAT test plan/sign-off sheet
-- **Objective:** Deliver real PostgreSQL 16 KPI analytics queries and a persona-based UAT Test Plan & Sign-Off Sheet.
-- **Business Requirements:** Provide measurable visibility into payment health, revenue, risk, and release readiness.
-- **Technical Requirements:** 10 core FinTech KPI SQL queries (TPV/GMV, Success Rate, Failure Breakdown, Fee Revenue/Take Rate, Refund Rate, Merchant Leaderboard, KYC Funnel, Settlement Aging, Risk Alert Breakdown, Ledger Reconciliation Check) + persona-based UAT scripts with entry/exit criteria & sign-off table.
-- **Implementation Scope:** `docs/analytics/kpi-queries.sql`, `docs/ba/UAT-plan.md`.
-- **Dependencies:** Issue #26 (for live SQL verification against final schema).
-- **Expected Files/Modules:** `docs/analytics/kpi-queries.sql`, `docs/ba/UAT-plan.md`.
-- **Acceptance Criteria:** All SQL queries match real PostgreSQL 16 schema with zero syntax errors; all 10 KPIs include business interpretation; UAT covers all 4 personas; queries executed against real PG 16 sample data.
-- **Testing Requirements:** Execute `kpi-queries.sql` against migrated PostgreSQL 16 database with sample data.
-- **Definition of Done:** Reviewed, verified, PR targeting `develop`, merged only after explicit approval. **Milestone 8 Complete.**
-
----
-
 ## Project Progress Report (Live Tracker)
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Issues** | 39 (27 Backend+DevOps, 8 Angular Frontend, 4 Technical BA & Analytics) |
+| **Total Issues** | 35 (27 Backend+DevOps, 8 Angular Frontend) |
 | **Completed Issues** | 6 (`#1–#6` merged via PRs `#31–#36`) |
-| **Pending Issues** | 33 |
+| **Pending Issues** | 29 |
 | **Blocked Issues** | 0 |
-| **Open PRs** | 1 *(this M8 docs PR once opened)* |
+| **Open PRs** | 0 |
 | **Merged PRs** | 6 (`#31–#36`) |
 | **Current Milestone** | Milestone 2 — Identity, Auth & KYC |
 | **Next Active Engineering Issue** | **Issue #7** (`feat(identity): register, login, rotating refresh tokens, logout & /me`) |
