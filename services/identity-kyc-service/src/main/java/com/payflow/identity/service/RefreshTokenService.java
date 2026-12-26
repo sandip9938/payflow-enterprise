@@ -94,7 +94,8 @@ public class RefreshTokenService {
 
     /**
      * Rotates an active refresh token into a new token within the same {@code family_id}.
-     * Uses pessimistic row locking so concurrent refreshes of the same token are serialized.
+     * Acquires a transaction-scoped advisory lock on {@code family_id} before locking the row so
+     * concurrent rotations, replay detections, and logouts for the same family serialize cleanly.
      *
      * <p>Revocations MUST commit even when {@link AuthenticationFailedException} is thrown,
      * hence {@code noRollbackFor = AuthenticationFailedException.class}.</p>
@@ -108,10 +109,12 @@ public class RefreshTokenService {
         Instant now = clock.instant();
         String tokenHash = sha256Hex(rawRefreshToken);
 
+        UUID familyId = refreshTokenRepository.findFamilyIdByTokenHash(tokenHash)
+                .orElseThrow(AuthenticationFailedException::invalidRefreshToken);
+        refreshTokenRepository.lockFamily(familyId);
+
         RefreshToken existing = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
                 .orElseThrow(AuthenticationFailedException::invalidRefreshToken);
-
-        UUID familyId = existing.getFamilyId();
         UUID userId = existing.getUser().getId();
 
         if (existing.isRevoked()) {
@@ -122,8 +125,6 @@ public class RefreshTokenService {
         }
 
         if (existing.isExpired(now)) {
-            existing.revoke(now);
-            refreshTokenRepository.saveAndFlush(existing);
             log.debug("Rejected expired refresh token [familyId={}, userId={}]", familyId, userId);
             throw AuthenticationFailedException.invalidRefreshToken();
         }
@@ -164,6 +165,14 @@ public class RefreshTokenService {
         }
 
         String tokenHash = sha256Hex(rawRefreshToken);
+        Optional<UUID> maybeFamilyId = refreshTokenRepository.findFamilyIdByTokenHash(tokenHash);
+        if (maybeFamilyId.isEmpty()) {
+            return;
+        }
+
+        UUID familyId = maybeFamilyId.get();
+        refreshTokenRepository.lockFamily(familyId);
+
         Optional<RefreshToken> maybeToken = refreshTokenRepository.findByTokenHashForUpdate(tokenHash);
         if (maybeToken.isEmpty()) {
             return;
@@ -181,9 +190,9 @@ public class RefreshTokenService {
         }
 
         Instant now = clock.instant();
-        int revokedCount = refreshTokenRepository.revokeAllActiveByFamilyId(token.getFamilyId(), now);
+        int revokedCount = refreshTokenRepository.revokeAllActiveByFamilyId(familyId, now);
         log.info("Revoked refresh token family on logout [familyId={}, userId={}, revokedCount={}]",
-                token.getFamilyId(), ownerUserId, revokedCount);
+                familyId, ownerUserId, revokedCount);
     }
 
     private String generateRawToken() {

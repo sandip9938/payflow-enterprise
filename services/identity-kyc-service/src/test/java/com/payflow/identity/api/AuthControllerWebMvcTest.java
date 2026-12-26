@@ -120,6 +120,36 @@ class AuthControllerWebMvcTest {
     }
 
     @Test
+    void registerAndLoginRejectPasswordExceeding72Utf8Bytes() throws Exception {
+        String multiBytePassword = "A1a!" + "\uD83D\uDD10".repeat(20);
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "alice@payflow.dev",
+                                "password", multiBytePassword,
+                                "fullName", "Alice Doe"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[*].field", hasItem("password")))
+                .andExpect(content().string(not(containsString(multiBytePassword))));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "alice@payflow.dev",
+                                "password", multiBytePassword
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[*].field", hasItem("password")))
+                .andExpect(content().string(not(containsString(multiBytePassword))));
+    }
+
+    @Test
     void registerReturns409ProblemDetailOnDuplicateEmail() throws Exception {
         when(authService.register(any(RegisterRequest.class))).thenThrow(
                 new ConflictException("EMAIL_ALREADY_EXISTS", "Email Already Registered",

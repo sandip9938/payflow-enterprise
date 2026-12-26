@@ -38,5 +38,3 @@ payflow:
       secret: ${JWT_SECRET}
       issuer: ${JWT_ISSUER:payflow-enterprise}
       access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}
-    refresh-token:
-      ttl: ${JWT_REFRESH_TOKEN_TTL:P7D}

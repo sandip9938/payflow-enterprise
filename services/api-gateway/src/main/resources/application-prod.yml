@@ -27,6 +27,12 @@ spring:
           predicates:
             - Path=/api/v1/admin/risk-alerts/**,/api/v1/admin/reconciliation/**,/api/v1/admin/audit-logs/**
 
+server:
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
 management:
   endpoint:
     health:

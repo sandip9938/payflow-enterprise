@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -88,6 +90,7 @@ class RefreshTokenServiceTest {
         RefreshToken existing = new RefreshToken(user, familyId, oldHash, FIXED_NOW.plus(Duration.ofDays(1)));
         ReflectionTestUtils.setField(existing, "id", UUID.randomUUID());
 
+        when(refreshTokenRepository.findFamilyIdByTokenHash(oldHash)).thenReturn(Optional.of(familyId));
         when(refreshTokenRepository.findByTokenHashForUpdate(oldHash)).thenReturn(Optional.of(existing));
         when(userRepository.findWithRolesById(userId)).thenReturn(Optional.of(user));
         when(refreshTokenRepository.saveAndFlush(any(RefreshToken.class))).thenAnswer(invocation -> {
@@ -99,6 +102,11 @@ class RefreshTokenServiceTest {
         });
 
         IssuedRefreshToken rotated = refreshTokenService.rotate(rawOld);
+
+        InOrder order = inOrder(refreshTokenRepository);
+        order.verify(refreshTokenRepository).findFamilyIdByTokenHash(oldHash);
+        order.verify(refreshTokenRepository).lockFamily(familyId);
+        order.verify(refreshTokenRepository).findByTokenHashForUpdate(oldHash);
 
         assertThat(rotated.rawToken()).isNotEqualTo(rawOld);
         assertThat(rotated.familyId()).isEqualTo(familyId);
@@ -122,6 +130,7 @@ class RefreshTokenServiceTest {
         RefreshToken revoked = new RefreshToken(user, familyId, revokedHash, FIXED_NOW.plus(Duration.ofDays(1)));
         revoked.revoke(FIXED_NOW.minus(Duration.ofMinutes(5)));
 
+        when(refreshTokenRepository.findFamilyIdByTokenHash(revokedHash)).thenReturn(Optional.of(familyId));
         when(refreshTokenRepository.findByTokenHashForUpdate(revokedHash)).thenReturn(Optional.of(revoked));
         when(refreshTokenRepository.revokeAllActiveByFamilyId(familyId, FIXED_NOW)).thenReturn(1);
 
@@ -131,18 +140,23 @@ class RefreshTokenServiceTest {
                         .isEqualTo(AuthenticationFailedException.CODE_REFRESH_TOKEN_REUSED))
                 .hasMessageNotContaining(rawRevoked);
 
-        verify(refreshTokenRepository).revokeAllActiveByFamilyId(familyId, FIXED_NOW);
+        InOrder order = inOrder(refreshTokenRepository);
+        order.verify(refreshTokenRepository).findFamilyIdByTokenHash(revokedHash);
+        order.verify(refreshTokenRepository).lockFamily(familyId);
+        order.verify(refreshTokenRepository).findByTokenHashForUpdate(revokedHash);
+        order.verify(refreshTokenRepository).revokeAllActiveByFamilyId(familyId, FIXED_NOW);
         verify(refreshTokenRepository, never()).saveAndFlush(any());
     }
 
     @Test
-    void rotateRejectsExpiredTokenAndMarksItRevoked() {
+    void rotateRejectsExpiredTokenWithoutRevokingOrMutatingFamily() {
         User user = createUser(UUID.randomUUID(), "carol@payflow.dev");
         UUID familyId = UUID.randomUUID();
         String rawExpired = "expired-refresh-token";
         String expiredHash = RefreshTokenService.sha256Hex(rawExpired);
 
         RefreshToken expired = new RefreshToken(user, familyId, expiredHash, FIXED_NOW.minus(Duration.ofSeconds(1)));
+        when(refreshTokenRepository.findFamilyIdByTokenHash(expiredHash)).thenReturn(Optional.of(familyId));
         when(refreshTokenRepository.findByTokenHashForUpdate(expiredHash)).thenReturn(Optional.of(expired));
 
         assertThatThrownBy(() -> refreshTokenService.rotate(rawExpired))
@@ -150,9 +164,13 @@ class RefreshTokenServiceTest {
                 .satisfies(ex -> assertThat(((AuthenticationFailedException) ex).getErrorCode())
                         .isEqualTo(AuthenticationFailedException.CODE_INVALID_REFRESH_TOKEN));
 
-        assertThat(expired.isRevoked()).isTrue();
-        assertThat(expired.getRevokedAt()).isEqualTo(FIXED_NOW);
-        verify(refreshTokenRepository).saveAndFlush(expired);
+        assertThat(expired.isRevoked()).isFalse();
+        assertThat(expired.getRevokedAt()).isNull();
+        InOrder order = inOrder(refreshTokenRepository);
+        order.verify(refreshTokenRepository).findFamilyIdByTokenHash(expiredHash);
+        order.verify(refreshTokenRepository).lockFamily(familyId);
+        order.verify(refreshTokenRepository).findByTokenHashForUpdate(expiredHash);
+        verify(refreshTokenRepository, never()).saveAndFlush(any());
         verify(refreshTokenRepository, never()).revokeAllActiveByFamilyId(any(), any());
     }
 
@@ -164,13 +182,14 @@ class RefreshTokenServiceTest {
                         .isEqualTo(AuthenticationFailedException.CODE_INVALID_REFRESH_TOKEN));
 
         String missingRaw = "unknown-refresh-token";
-        when(refreshTokenRepository.findByTokenHashForUpdate(RefreshTokenService.sha256Hex(missingRaw)))
+        when(refreshTokenRepository.findFamilyIdByTokenHash(RefreshTokenService.sha256Hex(missingRaw)))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> refreshTokenService.rotate(missingRaw))
                 .isInstanceOf(AuthenticationFailedException.class)
                 .satisfies(ex -> assertThat(((AuthenticationFailedException) ex).getErrorCode())
                         .isEqualTo(AuthenticationFailedException.CODE_INVALID_REFRESH_TOKEN));
+        verify(refreshTokenRepository, never()).lockFamily(any());
     }
 
     @Test
@@ -183,6 +202,7 @@ class RefreshTokenServiceTest {
         String hash = RefreshTokenService.sha256Hex(rawToken);
 
         RefreshToken existing = new RefreshToken(suspended, familyId, hash, FIXED_NOW.plus(Duration.ofDays(1)));
+        when(refreshTokenRepository.findFamilyIdByTokenHash(hash)).thenReturn(Optional.of(familyId));
         when(refreshTokenRepository.findByTokenHashForUpdate(hash)).thenReturn(Optional.of(existing));
         when(userRepository.findWithRolesById(userId)).thenReturn(Optional.of(suspended));
 
@@ -191,7 +211,10 @@ class RefreshTokenServiceTest {
                 .satisfies(ex -> assertThat(((AuthenticationFailedException) ex).getErrorCode())
                         .isEqualTo(AuthenticationFailedException.CODE_ACCOUNT_SUSPENDED));
 
-        verify(refreshTokenRepository).revokeAllActiveByFamilyId(familyId, FIXED_NOW);
+        InOrder order = inOrder(refreshTokenRepository);
+        order.verify(refreshTokenRepository).lockFamily(familyId);
+        order.verify(refreshTokenRepository).findByTokenHashForUpdate(hash);
+        order.verify(refreshTokenRepository).revokeAllActiveByFamilyId(familyId, FIXED_NOW);
     }
 
     @Test
@@ -204,9 +227,15 @@ class RefreshTokenServiceTest {
         String hash = RefreshTokenService.sha256Hex(rawToken);
         RefreshToken token = new RefreshToken(owner, familyId, hash, FIXED_NOW.plus(Duration.ofDays(1)));
 
+        when(refreshTokenRepository.findFamilyIdByTokenHash(hash)).thenReturn(Optional.of(familyId));
         when(refreshTokenRepository.findByTokenHashForUpdate(hash)).thenReturn(Optional.of(token));
         refreshTokenService.revokeFamily(ownerId, rawToken);
-        verify(refreshTokenRepository).revokeAllActiveByFamilyId(eq(familyId), eq(FIXED_NOW));
+
+        InOrder order = inOrder(refreshTokenRepository);
+        order.verify(refreshTokenRepository).findFamilyIdByTokenHash(hash);
+        order.verify(refreshTokenRepository).lockFamily(familyId);
+        order.verify(refreshTokenRepository).findByTokenHashForUpdate(hash);
+        order.verify(refreshTokenRepository).revokeAllActiveByFamilyId(eq(familyId), eq(FIXED_NOW));
 
         assertThatThrownBy(() -> refreshTokenService.revokeFamily(otherUserId, rawToken))
                 .isInstanceOf(ForbiddenOperationException.class)
@@ -214,7 +243,7 @@ class RefreshTokenServiceTest {
                         .isEqualTo("REFRESH_TOKEN_OWNER_MISMATCH"));
 
         String unknownRaw = "unknown-logout-token";
-        when(refreshTokenRepository.findByTokenHashForUpdate(RefreshTokenService.sha256Hex(unknownRaw)))
+        when(refreshTokenRepository.findFamilyIdByTokenHash(RefreshTokenService.sha256Hex(unknownRaw)))
                 .thenReturn(Optional.empty());
         refreshTokenService.revokeFamily(ownerId, unknownRaw);
     }

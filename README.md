@@ -91,6 +91,8 @@ To stop services (keeping persisted data):
 docker compose down
 ```
 
+> **Note (Existing Local Volumes):** PostgreSQL runs `docker/postgres/init-databases.sql` only when initializing an empty data directory. If you already had a `payflow_postgres_data` volume from before the microservices restructure, recreate it (`docker compose down -v` — deletes local dev data) or create the 4 additional databases (`payflow_ledger`, `payflow_payment`, `payflow_merchant`, `payflow_webhook`) manually.
+
 ### 2. Build & Verify (All Modules)
 
 ```bash
