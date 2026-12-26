@@ -25,7 +25,7 @@
 ## Documentation
 
 - [Architecture & Engineering Blueprint](docs/architecture.md) — Business analysis, ADRs, Mermaid diagrams, 18-table PostgreSQL schema, API catalog, security & logging strategy
-- [Development Roadmap & GitHub Backlog](docs/roadmap.md) — 7 Milestones, strict 16-step Git workflow, labels, and all 30 issues
+- [Development Roadmap & GitHub Backlog](docs/roadmap.md) — 8 Milestones (incl. **M8: Technical BA, Analytics & UAT Pack**), strict 16-step Git workflow, labels, and all 39 issues
 
 ---
 
