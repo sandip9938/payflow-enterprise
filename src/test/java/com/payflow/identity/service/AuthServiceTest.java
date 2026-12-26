@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +39,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionOperations;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
@@ -56,11 +60,41 @@ class AuthServiceTest {
     private RefreshTokenService refreshTokenService;
 
     private PasswordEncoder passwordEncoder;
+    private AtomicBoolean insideTransaction;
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        passwordEncoder = new BCryptPasswordEncoder(12);
+        insideTransaction = new AtomicBoolean(false);
+        BCryptPasswordEncoder delegate = new BCryptPasswordEncoder(12);
+        passwordEncoder = new PasswordEncoder() {
+            @Override
+            public String encode(CharSequence rawPassword) {
+                assertThat(insideTransaction.get())
+                        .as("BCrypt encode must execute outside DB transaction")
+                        .isFalse();
+                return delegate.encode(rawPassword);
+            }
+
+            @Override
+            public boolean matches(CharSequence rawPassword, String encodedPassword) {
+                assertThat(insideTransaction.get())
+                        .as("BCrypt matches must execute outside DB transaction")
+                        .isFalse();
+                return delegate.matches(rawPassword, encodedPassword);
+            }
+        };
+        TransactionOperations transactionOperations = new TransactionOperations() {
+            @Override
+            public <T> T execute(TransactionCallback<T> action) {
+                insideTransaction.set(true);
+                try {
+                    return action.doInTransaction(new SimpleTransactionStatus());
+                } finally {
+                    insideTransaction.set(false);
+                }
+            }
+        };
         JwtProperties jwtProperties = new JwtProperties(TEST_SECRET, "payflow-enterprise", ACCESS_TTL);
         JwtTokenService jwtTokenService = new JwtTokenService(jwtProperties, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         authService = new AuthService(
@@ -69,7 +103,8 @@ class AuthServiceTest {
                 passwordEncoder,
                 jwtTokenService,
                 jwtProperties,
-                refreshTokenService
+                refreshTokenService,
+                transactionOperations
         );
     }
 
@@ -149,7 +184,8 @@ class AuthServiceTest {
                         .isEqualTo(AuthenticationFailedException.CODE_INVALID_CREDENTIALS));
 
         User user = new User("bob@payflow.dev", passwordEncoder.encode("CorrectP@ss123!"), "Bob");
-        ReflectionTestUtils.setField(user, "id", UUID.randomUUID());
+        UUID bobId = UUID.randomUUID();
+        ReflectionTestUtils.setField(user, "id", bobId);
         user.addRole(new Role(RoleName.ROLE_USER));
         when(userRepository.findWithRolesByEmail("bob@payflow.dev")).thenReturn(Optional.of(user));
 
@@ -160,6 +196,37 @@ class AuthServiceTest {
 
         user.suspend();
         assertThatThrownBy(() -> authService.login(new LoginRequest("bob@payflow.dev", "CorrectP@ss123!")))
+                .isInstanceOf(AuthenticationFailedException.class)
+                .satisfies(ex -> assertThat(((AuthenticationFailedException) ex).getErrorCode())
+                        .isEqualTo(AuthenticationFailedException.CODE_ACCOUNT_SUSPENDED));
+
+        user.activate();
+        UUID familyId = UUID.randomUUID();
+        Instant refreshExpiry = FIXED_NOW.plus(Duration.ofDays(7));
+        when(userRepository.findWithRolesById(bobId)).thenReturn(Optional.of(user));
+        when(refreshTokenService.issueNewFamily(user))
+                .thenReturn(new IssuedRefreshToken("bob-refresh-token", refreshExpiry, familyId, user));
+
+        AuthResponse loginResponse = authService.login(new LoginRequest("bob@payflow.dev", "CorrectP@ss123!"));
+        assertThat(loginResponse.refreshToken()).isEqualTo("bob-refresh-token");
+        assertThat(loginResponse.user().id()).isEqualTo(bobId);
+    }
+
+    @Test
+    void loginReChecksUserStatusInsideWriteTransaction() {
+        UUID userId = UUID.randomUUID();
+        User activeSnapshot = new User("race@payflow.dev", passwordEncoder.encode("CorrectP@ss123!"), "Race");
+        ReflectionTestUtils.setField(activeSnapshot, "id", userId);
+        activeSnapshot.addRole(new Role(RoleName.ROLE_USER));
+
+        User suspendedNow = new User("race@payflow.dev", activeSnapshot.getPasswordHash(), "Race");
+        ReflectionTestUtils.setField(suspendedNow, "id", userId);
+        suspendedNow.suspend();
+
+        when(userRepository.findWithRolesByEmail("race@payflow.dev")).thenReturn(Optional.of(activeSnapshot));
+        when(userRepository.findWithRolesById(userId)).thenReturn(Optional.of(suspendedNow));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("race@payflow.dev", "CorrectP@ss123!")))
                 .isInstanceOf(AuthenticationFailedException.class)
                 .satisfies(ex -> assertThat(((AuthenticationFailedException) ex).getErrorCode())
                         .isEqualTo(AuthenticationFailedException.CODE_ACCOUNT_SUSPENDED));

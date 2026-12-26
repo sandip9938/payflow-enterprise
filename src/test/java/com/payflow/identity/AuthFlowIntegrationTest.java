@@ -276,6 +276,106 @@ class AuthFlowIntegrationTest extends AbstractIntegrationTest {
         assertThat(familyTokens).hasSize(2).allMatch(RefreshToken::isRevoked);
     }
 
+    @Test
+    void concurrentReplayOfRevokedTokenWithRotationOfActiveTokenLeavesNoActiveTokenInFamily() throws Exception {
+        MvcResult registerResult = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "email", "replay-race@payflow.dev",
+                                "password", "StrongP@ssword123!",
+                                "fullName", "Replay Race User"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String t0 = readJson(registerResult).get("refreshToken").asText();
+        UUID familyId = refreshTokenRepository
+                .findByTokenHash(RefreshTokenService.sha256Hex(t0))
+                .orElseThrow()
+                .getFamilyId();
+
+        // Rotate T0 -> T1 so T0 is revoked and T1 is active
+        MvcResult rotateResult = mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("refreshToken", t0))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String t1 = readJson(rotateResult).get("refreshToken").asText();
+
+        String replayPayload = json(Map.of("refreshToken", t0));
+        String rotatePayload = json(Map.of("refreshToken", t1));
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Integer> replayFuture = executor.submit(() -> performRefresh(replayPayload, ready, start));
+            Future<Integer> rotateFuture = executor.submit(() -> performRefresh(rotatePayload, ready, start));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            int replayStatus = replayFuture.get(10, TimeUnit.SECONDS);
+            int rotateStatus = rotateFuture.get(10, TimeUnit.SECONDS);
+            assertThat(replayStatus).isEqualTo(401);
+            assertThat(rotateStatus).isIn(200, 401);
+        }
+
+        List<RefreshToken> familyTokens = refreshTokenRepository.findAllByFamilyId(familyId);
+        assertThat(familyTokens).isNotEmpty().allMatch(RefreshToken::isRevoked);
+    }
+
+    @Test
+    void concurrentLogoutWithRotationOfActiveTokenLeavesNoActiveTokenInFamily() throws Exception {
+        MvcResult registerResult = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "email", "logout-race@payflow.dev",
+                                "password", "StrongP@ssword123!",
+                                "fullName", "Logout Race User"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        JsonNode registerJson = readJson(registerResult);
+        String accessToken = registerJson.get("accessToken").asText();
+        String t1 = registerJson.get("refreshToken").asText();
+        UUID familyId = refreshTokenRepository
+                .findByTokenHash(RefreshTokenService.sha256Hex(t1))
+                .orElseThrow()
+                .getFamilyId();
+
+        String payload = json(Map.of("refreshToken", t1));
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Integer> logoutFuture = executor.submit(() -> performLogout(accessToken, payload, ready, start));
+            Future<Integer> rotateFuture = executor.submit(() -> performRefresh(payload, ready, start));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            int logoutStatus = logoutFuture.get(10, TimeUnit.SECONDS);
+            int rotateStatus = rotateFuture.get(10, TimeUnit.SECONDS);
+            assertThat(logoutStatus).isEqualTo(204);
+            assertThat(rotateStatus).isIn(200, 401);
+        }
+
+        List<RefreshToken> familyTokens = refreshTokenRepository.findAllByFamilyId(familyId);
+        assertThat(familyTokens).isNotEmpty().allMatch(RefreshToken::isRevoked);
+    }
+
+    private int performLogout(String accessToken, String payload, CountDownLatch ready, CountDownLatch start)
+            throws Exception {
+        ready.countDown();
+        start.await(5, TimeUnit.SECONDS);
+        return mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+    }
+
     private int performRefresh(String payload, CountDownLatch ready, CountDownLatch start) throws Exception {
         ready.countDown();
         start.await(5, TimeUnit.SECONDS);

@@ -19,6 +19,19 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
 
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    @Query("SELECT rt.familyId FROM RefreshToken rt WHERE rt.tokenHash = :tokenHash")
+    Optional<UUID> findFamilyIdByTokenHash(@Param("tokenHash") String tokenHash);
+
+    /**
+     * Acquires a transaction-scoped PostgreSQL advisory lock for the given token family so all
+     * concurrent rotations, replay detections, and logouts in the same family serialize cleanly.
+     */
+    @Query(
+            value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(CAST(:familyId AS text), 0))",
+            nativeQuery = true
+    )
+    Integer lockFamily(@Param("familyId") UUID familyId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT rt FROM RefreshToken rt WHERE rt.tokenHash = :tokenHash")
     Optional<RefreshToken> findByTokenHashForUpdate(@Param("tokenHash") String tokenHash);

@@ -28,12 +28,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Orchestrates user registration, login, rotating refresh token exchange, logout revocation,
  * and authenticated profile lookup.
  *
- * <p>Passwords, password hashes, access JWTs, and refresh tokens are never logged.</p>
+ * <p>BCrypt hashing and verification intentionally execute outside database transactions so
+ * HikariCP connections are never held during CPU-intensive password hashing. Passwords, password
+ * hashes, access JWTs, and refresh tokens are never logged.</p>
  */
 @Service
 public class AuthService {
@@ -52,6 +55,7 @@ public class AuthService {
     private final JwtTokenService jwtTokenService;
     private final JwtProperties jwtProperties;
     private final RefreshTokenService refreshTokenService;
+    private final TransactionOperations transactionOperations;
 
     public AuthService(
             UserRepository userRepository,
@@ -59,7 +63,8 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtTokenService jwtTokenService,
             JwtProperties jwtProperties,
-            RefreshTokenService refreshTokenService
+            RefreshTokenService refreshTokenService,
+            TransactionOperations transactionOperations
     ) {
         this.userRepository = Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.roleRepository = Objects.requireNonNull(roleRepository, "roleRepository must not be null");
@@ -67,59 +72,66 @@ public class AuthService {
         this.jwtTokenService = Objects.requireNonNull(jwtTokenService, "jwtTokenService must not be null");
         this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties must not be null");
         this.refreshTokenService = Objects.requireNonNull(refreshTokenService, "refreshTokenService must not be null");
+        this.transactionOperations = Objects.requireNonNull(transactionOperations, "transactionOperations must not be null");
     }
 
     /**
      * Registers a new customer with {@link RoleName#ROLE_USER} and issues an initial token pair.
+     * BCrypt password encoding runs outside any DB transaction.
      */
-    @Transactional
     public AuthResponse register(RegisterRequest request) {
         Objects.requireNonNull(request, "request must not be null");
         String normalizedEmail = User.normalizeEmail(request.email());
 
+        // Fast pre-check outside the write transaction to avoid wasting BCrypt CPU on obvious duplicates.
         if (userRepository.existsByEmail(normalizedEmail)) {
             throw duplicateEmailConflict();
         }
 
-        Role defaultRole = roleRepository.findByName(RoleName.ROLE_USER)
-                .orElseThrow(() -> new IllegalStateException("Required role ROLE_USER is not seeded"));
-
         String passwordHash = passwordEncoder.encode(request.password());
-        User user = new User(normalizedEmail, passwordHash, request.fullName());
-        user.addRole(defaultRole);
 
-        User saved;
-        try {
-            saved = userRepository.saveAndFlush(user);
-        } catch (DataIntegrityViolationException ex) {
-            if (isEmailUniqueConstraintViolation(ex)) {
+        return Objects.requireNonNull(transactionOperations.execute(status -> {
+            if (userRepository.existsByEmail(normalizedEmail)) {
                 throw duplicateEmailConflict();
             }
-            throw ex;
-        }
 
-        IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(saved);
-        String accessToken = generateAccessToken(saved);
+            Role defaultRole = roleRepository.findByName(RoleName.ROLE_USER)
+                    .orElseThrow(() -> new IllegalStateException("Required role ROLE_USER is not seeded"));
 
-        log.info("Registered new user [userId={}]", saved.getId());
-        return toAuthResponse(saved, accessToken, refreshToken);
+            User user = new User(normalizedEmail, passwordHash, request.fullName());
+            user.addRole(defaultRole);
+
+            User saved;
+            try {
+                saved = userRepository.saveAndFlush(user);
+            } catch (DataIntegrityViolationException ex) {
+                if (isEmailUniqueConstraintViolation(ex)) {
+                    throw duplicateEmailConflict();
+                }
+                throw ex;
+            }
+
+            IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(saved);
+            String accessToken = generateAccessToken(saved);
+
+            log.info("Registered new user [userId={}]", saved.getId());
+            return toAuthResponse(saved, accessToken, refreshToken);
+        }));
     }
 
     /**
      * Authenticates an active user by email and password and issues a new token family.
+     * BCrypt verification runs outside any DB transaction.
      */
-    @Transactional
     public AuthResponse login(LoginRequest request) {
         Objects.requireNonNull(request, "request must not be null");
         String normalizedEmail = User.normalizeEmail(request.email());
 
         User user = userRepository.findWithRolesByEmail(normalizedEmail).orElse(null);
-        if (user == null) {
-            passwordEncoder.matches(request.password(), DUMMY_BCRYPT_HASH);
-            throw AuthenticationFailedException.invalidCredentials();
-        }
+        String hashToVerify = user != null ? user.getPasswordHash() : DUMMY_BCRYPT_HASH;
+        boolean passwordMatches = passwordEncoder.matches(request.password(), hashToVerify);
 
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        if (user == null || !passwordMatches) {
             throw AuthenticationFailedException.invalidCredentials();
         }
 
@@ -127,11 +139,20 @@ public class AuthService {
             throw AuthenticationFailedException.accountSuspended();
         }
 
-        IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(user);
-        String accessToken = generateAccessToken(user);
+        UUID userId = user.getId();
+        return Objects.requireNonNull(transactionOperations.execute(status -> {
+            User activeUser = userRepository.findWithRolesById(userId)
+                    .orElseThrow(AuthenticationFailedException::invalidCredentials);
+            if (activeUser.getStatus() != UserStatus.ACTIVE) {
+                throw AuthenticationFailedException.accountSuspended();
+            }
 
-        log.info("User logged in [userId={}, familyId={}]", user.getId(), refreshToken.familyId());
-        return toAuthResponse(user, accessToken, refreshToken);
+            IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(activeUser);
+            String accessToken = generateAccessToken(activeUser);
+
+            log.info("User logged in [userId={}, familyId={}]", activeUser.getId(), refreshToken.familyId());
+            return toAuthResponse(activeUser, accessToken, refreshToken);
+        }));
     }
 
     /**
