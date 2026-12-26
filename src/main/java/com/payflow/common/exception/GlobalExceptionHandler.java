@@ -80,6 +80,12 @@ public class GlobalExceptionHandler {
                 correlationId,
                 request
         );
+        if (ex.getStatus() == HttpStatus.UNAUTHORIZED) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                    .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer realm=\"payflow\"")
+                    .body(problem);
+        }
         return toResponse(ex.getStatus(), problem);
     }
 
