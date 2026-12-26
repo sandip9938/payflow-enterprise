@@ -45,3 +45,17 @@ payflow:
       access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}
     refresh-token:
       ttl: ${JWT_REFRESH_TOKEN_TTL:P7D}
+  kyc:
+    limits:
+      tier0:
+        max-single-transaction: ${KYC_TIER0_MAX_TX:1000.00}
+        max-daily-transfer: ${KYC_TIER0_MAX_DAILY:2000.00}
+        max-single-deposit: ${KYC_TIER0_MAX_DEPOSIT:5000.00}
+      tier1:
+        max-single-transaction: ${KYC_TIER1_MAX_TX:25000.00}
+        max-daily-transfer: ${KYC_TIER1_MAX_DAILY:100000.00}
+        max-single-deposit: ${KYC_TIER1_MAX_DEPOSIT:100000.00}
+      tier2:
+        max-single-transaction: ${KYC_TIER2_MAX_TX:200000.00}
+        max-daily-transfer: ${KYC_TIER2_MAX_DAILY:1000000.00}
+        max-single-deposit: ${KYC_TIER2_MAX_DEPOSIT:500000.00}
