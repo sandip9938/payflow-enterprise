@@ -5,6 +5,7 @@ import com.payflow.identity.security.JwtProperties;
 import com.payflow.identity.security.JwtTokenService;
 import com.payflow.identity.security.ProblemDetailAccessDeniedHandler;
 import com.payflow.identity.security.ProblemDetailAuthenticationEntryPoint;
+import com.payflow.identity.security.RefreshTokenProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,7 +30,7 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, RefreshTokenProperties.class})
 public class SecurityConfig {
 
     private static final int BCRYPT_STRENGTH = 12;
