@@ -22,6 +22,10 @@
         <module>libs/payflow-common</module>
         <module>services/api-gateway</module>
         <module>services/identity-kyc-service</module>
+        <module>services/wallet-ledger-service</module>
+        <module>services/payment-service</module>
+        <module>services/merchant-service</module>
+        <module>services/notification-webhook-service</module>
     </modules>
 
     <properties>

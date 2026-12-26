@@ -1,7 +1,7 @@
 services:
-  identity-db:
+  postgres:
     image: postgres:16-alpine
-    container_name: payflow-identity-db
+    container_name: payflow-postgres
     restart: unless-stopped
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -11,7 +11,8 @@ services:
       # Local development default only; override via environment variables outside local dev.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
     volumes:
-      - payflow_identity_db_data:/var/lib/postgresql/data
+      - payflow_postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-payflow} -d $${POSTGRES_DB:-payflow_identity}"]
       interval: 10s
@@ -26,18 +27,78 @@ services:
     container_name: payflow-identity-kyc-service
     restart: unless-stopped
     depends_on:
-      identity-db:
+      postgres:
         condition: service_healthy
     ports:
       - "127.0.0.1:8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: 8081
-      DB_URL: jdbc:postgresql://identity-db:5432/${POSTGRES_DB:-payflow_identity}
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payflow_identity}
       DB_USERNAME: ${POSTGRES_USER:-payflow}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
       # Local development default only; override via JWT_SECRET outside local dev.
       JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
+
+  wallet-ledger-service:
+    build:
+      context: .
+      dockerfile: services/wallet-ledger-service/Dockerfile
+    container_name: payflow-wallet-ledger-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8082
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    container_name: payflow-payment-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8083:8083"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8083
+
+  merchant-service:
+    build:
+      context: .
+      dockerfile: services/merchant-service/Dockerfile
+    container_name: payflow-merchant-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8084:8084"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8084
+
+  notification-webhook-service:
+    build:
+      context: .
+      dockerfile: services/notification-webhook-service/Dockerfile
+    container_name: payflow-notification-webhook-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8085:8085"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8085
 
   api-gateway:
     build:
@@ -47,6 +108,14 @@ services:
     restart: unless-stopped
     depends_on:
       identity-kyc-service:
+        condition: service_started
+      wallet-ledger-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      merchant-service:
+        condition: service_started
+      notification-webhook-service:
         condition: service_started
     ports:
       - "127.0.0.1:8080:8080"
@@ -59,5 +128,5 @@ services:
       MERCHANT_SERVICE_URL: http://merchant-service:8084
 
 volumes:
-  payflow_identity_db_data:
-    name: payflow_identity_db_data
+  payflow_postgres_data:
+    name: payflow_postgres_data

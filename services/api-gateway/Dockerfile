@@ -13,6 +13,10 @@ COPY mvnw pom.xml ./
 COPY libs/payflow-common/pom.xml libs/payflow-common/pom.xml
 COPY services/api-gateway/pom.xml services/api-gateway/pom.xml
 COPY services/identity-kyc-service/pom.xml services/identity-kyc-service/pom.xml
+COPY services/wallet-ledger-service/pom.xml services/wallet-ledger-service/pom.xml
+COPY services/payment-service/pom.xml services/payment-service/pom.xml
+COPY services/merchant-service/pom.xml services/merchant-service/pom.xml
+COPY services/notification-webhook-service/pom.xml services/notification-webhook-service/pom.xml
 RUN chmod +x mvnw && ./mvnw -B -ntp -pl services/api-gateway -am dependency:go-offline
 
 COPY services/api-gateway/src/ services/api-gateway/src/

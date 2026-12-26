@@ -1,6 +1,6 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** Restructured into **Microservices Architecture** (`payflow-common`, `api-gateway`, `identity-kyc-service` incl. Issues #1–#7)
+> **Status:** Complete **6-Service Microservices Platform** scaffolded (`payflow-common`, `api-gateway`, `identity-kyc-service` with Issues #1–#7, plus ready skeletons for `wallet-ledger-service`, `payment-service`, `merchant-service`, `notification-webhook-service`)
 > **Architecture:** Multi-Module Maven Microservices · Database-per-Service · Double-Entry Ledger · Transactional Outbox
 > **Stack:** Java 21 · Spring Boot 3.4 · Spring Cloud Gateway 2024.0 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7, after backend)
 
@@ -29,10 +29,10 @@
 | `libs/payflow-common` | Shared Library JAR | — | — | `BaseEntity`, `ClockConfig`, `CorrelationIdFilter`, `GlobalExceptionHandler` (RFC 7807), `PayFlowException*`, `PagedResponse`, `MoneyUtils` | Implemented |
 | `services/api-gateway` | Spring Cloud Gateway | `8080` | — | Edge routing, `X-Correlation-Id` propagation/sanitization, Actuator probes | Implemented |
 | `services/identity-kyc-service` | Microservice | `8081` | `payflow_identity` | Identity, BCrypt(12), JWT + rotating refresh tokens, RBAC, KYC (upcoming) | Auth Implemented (Issues #5–#7) |
-| `services/wallet-ledger-service` | Microservice | `8082` | `payflow_ledger` | Accounts, double-entry `journal_transactions` & `ledger_entries` (ACID core) | Planned (M3) |
-| `services/payment-service` | Microservice | `8083` | `payflow_payment` | Payments, idempotency, state machine, risk, audit, outbox | Planned (M4/M6) |
-| `services/merchant-service` | Microservice | `8084` | `payflow_merchant` | Merchants, hashed API keys, S2S payments, settlements | Planned (M5) |
-| `services/notification-webhook-service` | Microservice | `8085` | `payflow_webhook` | Async HMAC-SHA256 webhook delivery with retries & DLQ | Planned (M5) |
+| `services/wallet-ledger-service` | Microservice | `8082` | `payflow_ledger` | Accounts, double-entry `journal_transactions` & `ledger_entries` (ACID core) | Scaffolded (ready for M3 issues) |
+| `services/payment-service` | Microservice | `8083` | `payflow_payment` | Payments, idempotency, state machine, risk, audit, outbox | Scaffolded (ready for M4/M6 issues) |
+| `services/merchant-service` | Microservice | `8084` | `payflow_merchant` | Merchants, hashed API keys, S2S payments, settlements | Scaffolded (ready for M5 issues) |
+| `services/notification-webhook-service` | Microservice | `8085` | `payflow_webhook` | Async HMAC-SHA256 webhook delivery with retries & DLQ | Scaffolded (ready for M5 issues) |
 
 ---
 
@@ -68,9 +68,13 @@ docker compose ps
 ```
 
 Default local services:
-- `identity-db` (PostgreSQL 16, bound to `127.0.0.1:5432`, DB: `payflow_identity`)
-- `identity-kyc-service` (bound to `127.0.0.1:8081`)
-- `api-gateway` (bound to `127.0.0.1:8080`)
+- `postgres` (PostgreSQL 16 on `127.0.0.1:5432`, auto-creates isolated DBs: `payflow_identity`, `payflow_ledger`, `payflow_payment`, `payflow_merchant`, `payflow_webhook`)
+- `identity-kyc-service` (`127.0.0.1:8081`)
+- `wallet-ledger-service` (`127.0.0.1:8082`)
+- `payment-service` (`127.0.0.1:8083`)
+- `merchant-service` (`127.0.0.1:8084`)
+- `notification-webhook-service` (`127.0.0.1:8085`)
+- `api-gateway` (`127.0.0.1:8080` — single entry point)
 
 Default local credentials (override via environment variables as needed):
 
@@ -149,4 +153,4 @@ docker run --rm --entrypoint id payflow-identity-kyc-service:local
 `.github/workflows/ci.yml` runs automatically on pushes and pull requests targeting `develop` and `main`:
 
 1. **Build & Verify (`JDK 21`)** — Runs `./mvnw -B verify` across all Maven modules (`payflow-common`, `api-gateway`, `identity-kyc-service`), uploading Surefire/Failsafe reports on failure.
-2. **Docker Image Build & Non-Root Check** — Matrix builds both `services/api-gateway/Dockerfile` and `services/identity-kyc-service/Dockerfile`, confirming runtime UID `!= 0`.
+2. **Docker Image Build & Non-Root Check** — Matrix builds all 6 service Dockerfiles (`api-gateway`, `identity-kyc-service`, `wallet-ledger-service`, `payment-service`, `merchant-service`, `notification-webhook-service`), confirming runtime UID `!= 0`.

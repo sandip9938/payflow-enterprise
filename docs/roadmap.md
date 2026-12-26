@@ -1,7 +1,22 @@
 # FinTech – PayFlow Enterprise: Development Roadmap & GitHub Backlog
 
-> **Document Scope:** Phases 4 & 5 (Roadmap, Branching & Git Workflow, Milestones, Labels, and Complete Issue Breakdown)  
+> **Document Scope:** Phases 4 & 5 (Roadmap, Branching & Git Workflow, Milestones, Labels, and Complete Issue Breakdown)
+> **Architecture Note:** Restructured into **Multi-Module Maven Microservices** — see service ownership map below before starting any issue.
 > **Rule:** **One issue at a time · One feature branch per issue · Explicit merge approval required for every PR**
+
+### Microservice Ownership Map (Where to Implement Each Issue)
+
+| Issues | Target Module | Port | Logical Database |
+| :--- | :--- | :--- | :--- |
+| #1 – #4 *(Done)* | Parent POM, `libs/payflow-common`, `services/api-gateway`, CI & Dockerfiles | `8080` (GW) | — |
+| #5 – #9 *(Auth #5–#7 Done; KYC #8–#9 next)* | `services/identity-kyc-service` | `8081` | `payflow_identity` |
+| #10 – #13 | `services/wallet-ledger-service` | `8082` | `payflow_ledger` |
+| #14 – #18 | `services/payment-service` | `8083` | `payflow_payment` |
+| #19 – #22 | `services/merchant-service` | `8084` | `payflow_merchant` |
+| #23 | `services/payment-service` (outbox publisher) + `services/notification-webhook-service` (consumer/delivery) | `8083` / `8085` | `payflow_payment` / `payflow_webhook` |
+| #24 – #27 | `services/payment-service` (risk/audit) + `services/wallet-ledger-service` (reconciliation) + platform docs | `8082` / `8083` | `payflow_ledger` / `payflow_payment` |
+| #28 – #30, #37 – #41 | Angular 18+ Frontend *(start after backend milestones complete)* | `4200` | Calls `api-gateway` (`:8080`) |
+| #42 – #45 | `docs/` (Technical BA, Analytics & UAT Pack) | — | — |
 
 ---
 

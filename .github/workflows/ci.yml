@@ -60,6 +60,10 @@ jobs:
         service:
           - api-gateway
           - identity-kyc-service
+          - wallet-ledger-service
+          - payment-service
+          - merchant-service
+          - notification-webhook-service
 
     steps:
       - name: Checkout repository
