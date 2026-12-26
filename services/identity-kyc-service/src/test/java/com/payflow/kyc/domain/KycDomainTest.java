@@ -94,4 +94,75 @@ class KycDomainTest {
         assertThat(pending.getVerifiedAt()).isNull();
         assertThat(pending.getRejectionReason()).isNull();
     }
+
+    @Test
+    void approveTransitionsPendingToApprovedWithVerifiedTierAndMetadata() {
+        User user = new User("alice@payflow.dev", "$2a$12$hash", "Alice Doe");
+        User admin = new User("admin@payflow.dev", "$2a$12$hash", "Admin User");
+        Instant now = Instant.parse("2026-12-26T12:00:00Z");
+        KycProfile profile = new KycProfile(user, KycDocumentType.PASSPORT, "1234");
+
+        // Invalid approval inputs leave state intact
+        assertThatThrownBy(() -> profile.approve(KycTier.TIER_0, admin, now))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("TIER_1");
+        assertThatThrownBy(() -> profile.approve(null, admin, now))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> profile.approve(KycTier.TIER_1, null, now))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> profile.approve(KycTier.TIER_1, admin, null))
+                .isInstanceOf(NullPointerException.class);
+        assertThat(profile.getStatus()).isEqualTo(KycStatus.PENDING);
+        assertThat(profile.getTier()).isEqualTo(KycTier.TIER_0);
+
+        profile.approve(KycTier.TIER_2, admin, now);
+        assertThat(profile.getStatus()).isEqualTo(KycStatus.APPROVED);
+        assertThat(profile.getTier()).isEqualTo(KycTier.TIER_2);
+        assertThat(profile.getVerifiedBy()).isSameAs(admin);
+        assertThat(profile.getVerifiedAt()).isEqualTo(now);
+        assertThat(profile.getRejectionReason()).isNull();
+
+        // Finalized APPROVED profile cannot be approved or rejected again
+        assertThatThrownBy(() -> profile.approve(KycTier.TIER_1, admin, now))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PENDING");
+        assertThatThrownBy(() -> profile.reject("Late rejection", admin, now))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PENDING");
+    }
+
+    @Test
+    void rejectTransitionsPendingToRejectedWithTrimmedReasonAndPreservesTier() {
+        User user = new User("alice@payflow.dev", "$2a$12$hash", "Alice Doe");
+        User admin = new User("admin@payflow.dev", "$2a$12$hash", "Admin User");
+        Instant now = Instant.parse("2026-12-26T12:00:00Z");
+        KycProfile profile = new KycProfile(user, KycDocumentType.NATIONAL_ID, "5678");
+
+        assertThatThrownBy(() -> profile.reject(null, admin, now))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> profile.reject("   ", admin, now))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> profile.reject("x".repeat(501), admin, now))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> profile.reject("Expired document", null, now))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> profile.reject("Expired document", admin, null))
+                .isInstanceOf(NullPointerException.class);
+        assertThat(profile.getStatus()).isEqualTo(KycStatus.PENDING);
+
+        profile.reject("  Document expired  ", admin, now);
+        assertThat(profile.getStatus()).isEqualTo(KycStatus.REJECTED);
+        assertThat(profile.getTier()).isEqualTo(KycTier.TIER_0);
+        assertThat(profile.getVerifiedBy()).isSameAs(admin);
+        assertThat(profile.getVerifiedAt()).isEqualTo(now);
+        assertThat(profile.getRejectionReason()).isEqualTo("Document expired");
+
+        // Finalized REJECTED profile cannot be re-decided directly
+        assertThatThrownBy(() -> profile.reject("Another reason", admin, now))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PENDING");
+        assertThatThrownBy(() -> profile.approve(KycTier.TIER_1, admin, now))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PENDING");
+    }
 }

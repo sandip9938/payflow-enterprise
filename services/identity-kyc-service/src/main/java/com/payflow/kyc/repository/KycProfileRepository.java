@@ -14,6 +14,10 @@ import org.springframework.data.repository.query.Param;
  */
 public interface KycProfileRepository extends JpaRepository<KycProfile, UUID> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT k FROM KycProfile k WHERE k.id = :id")
+    Optional<KycProfile> findByIdForUpdate(@Param("id") UUID id);
+
     Optional<KycProfile> findByUserId(UUID userId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

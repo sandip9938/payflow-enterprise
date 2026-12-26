@@ -7,9 +7,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.payflow.common.exception.ConflictException;
+import com.payflow.common.exception.ForbiddenOperationException;
+import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.exception.ResourceNotFoundException;
 import com.payflow.identity.domain.User;
 import com.payflow.identity.repository.UserRepository;
+import com.payflow.kyc.api.AdminKycProfileResponse;
+import com.payflow.kyc.api.KycDecisionRequest;
 import com.payflow.kyc.api.KycProfileResponse;
 import com.payflow.kyc.api.KycSubmissionRequest;
 import com.payflow.kyc.config.KycLimitProperties;
@@ -20,7 +24,9 @@ import com.payflow.kyc.domain.KycStatus;
 import com.payflow.kyc.domain.KycTier;
 import com.payflow.kyc.repository.KycProfileRepository;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +40,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class KycServiceTest {
+
+    private static final Instant FIXED_NOW = Instant.parse("2026-12-26T15:00:00Z");
+    private static final Clock FIXED_CLOCK = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
 
     private static final KycLimitProperties LIMITS = new KycLimitProperties(
             new TierLimit(new BigDecimal("1000"), new BigDecimal("2000"), new BigDecimal("5000")),
@@ -51,7 +60,7 @@ class KycServiceTest {
 
     @BeforeEach
     void setUp() {
-        kycService = new KycService(kycProfileRepository, userRepository, LIMITS);
+        kycService = new KycService(kycProfileRepository, userRepository, LIMITS, FIXED_CLOCK);
     }
 
     @Test
@@ -178,6 +187,112 @@ class KycServiceTest {
 
         when(userRepository.existsById(userId)).thenReturn(false);
         assertThatThrownBy(() -> kycService.getMyKyc(userId))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .extracting("errorCode")
+                .isEqualTo("USER_NOT_FOUND");
+    }
+
+    @Test
+    void decideKycApprovesPendingWithDefaultTier1AndExplicitTier2() {
+        UUID userId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID kycId = UUID.randomUUID();
+        User user = userWithId(userId, "alice@payflow.dev");
+        User admin = userWithId(adminId, "admin@payflow.dev");
+        KycProfile pending = new KycProfile(user, KycDocumentType.PASSPORT, "4321");
+        ReflectionTestUtils.setField(pending, "id", kycId);
+
+        when(kycProfileRepository.findByIdForUpdate(kycId)).thenReturn(Optional.of(pending));
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(kycProfileRepository.saveAndFlush(pending)).thenReturn(pending);
+
+        AdminKycProfileResponse response = kycService.decideKyc(
+                adminId, kycId, new KycDecisionRequest(KycStatus.APPROVED, null, null));
+
+        assertThat(response.id()).isEqualTo(kycId);
+        assertThat(response.status()).isEqualTo(KycStatus.APPROVED);
+        assertThat(response.tier()).isEqualTo(KycTier.TIER_1);
+        assertThat(response.verifiedBy()).isEqualTo(adminId);
+        assertThat(response.verifiedAt()).isEqualTo(FIXED_NOW);
+        assertThat(response.rejectionReason()).isNull();
+        assertThat(response.limits().maxSingleTransaction()).isEqualByComparingTo("25000.0000");
+
+        // Second pending profile explicitly upgraded to TIER_2
+        KycProfile secondPending = new KycProfile(user, KycDocumentType.TAX_ID, "9999");
+        UUID secondKycId = UUID.randomUUID();
+        ReflectionTestUtils.setField(secondPending, "id", secondKycId);
+        when(kycProfileRepository.findByIdForUpdate(secondKycId)).thenReturn(Optional.of(secondPending));
+        when(kycProfileRepository.saveAndFlush(secondPending)).thenReturn(secondPending);
+
+        AdminKycProfileResponse tier2Response = kycService.decideKyc(
+                adminId, secondKycId, new KycDecisionRequest(KycStatus.APPROVED, KycTier.TIER_2, null));
+
+        assertThat(tier2Response.tier()).isEqualTo(KycTier.TIER_2);
+        assertThat(tier2Response.limits().maxSingleTransaction()).isEqualByComparingTo("200000.0000");
+    }
+
+    @Test
+    void decideKycRejectsPendingWithReasonAndPreservesTier0() {
+        UUID userId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID kycId = UUID.randomUUID();
+        User user = userWithId(userId, "alice@payflow.dev");
+        User admin = userWithId(adminId, "admin@payflow.dev");
+        KycProfile pending = new KycProfile(user, KycDocumentType.NATIONAL_ID, "1122");
+        ReflectionTestUtils.setField(pending, "id", kycId);
+
+        when(kycProfileRepository.findByIdForUpdate(kycId)).thenReturn(Optional.of(pending));
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(kycProfileRepository.saveAndFlush(pending)).thenReturn(pending);
+
+        AdminKycProfileResponse response = kycService.decideKyc(
+                adminId, kycId, new KycDecisionRequest(KycStatus.REJECTED, null, "  ID blurry  "));
+
+        assertThat(response.status()).isEqualTo(KycStatus.REJECTED);
+        assertThat(response.tier()).isEqualTo(KycTier.TIER_0);
+        assertThat(response.verifiedBy()).isEqualTo(adminId);
+        assertThat(response.verifiedAt()).isEqualTo(FIXED_NOW);
+        assertThat(response.rejectionReason()).isEqualTo("ID blurry");
+        assertThat(response.limits().maxSingleTransaction()).isEqualByComparingTo("1000.0000");
+    }
+
+    @Test
+    void decideKycRejectsMissingProfileSelfReviewAndFinalizedStates() {
+        UUID userId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID kycId = UUID.randomUUID();
+        KycDecisionRequest approve = new KycDecisionRequest(KycStatus.APPROVED, KycTier.TIER_1, null);
+
+        when(kycProfileRepository.findByIdForUpdate(kycId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> kycService.decideKyc(adminId, kycId, approve))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .extracting("errorCode")
+                .isEqualTo("KYC_PROFILE_NOT_FOUND");
+
+        User owner = userWithId(userId, "owner@payflow.dev");
+        KycProfile ownProfile = new KycProfile(owner, KycDocumentType.PASSPORT, "1234");
+        ReflectionTestUtils.setField(ownProfile, "id", kycId);
+        when(kycProfileRepository.findByIdForUpdate(kycId)).thenReturn(Optional.of(ownProfile));
+        assertThatThrownBy(() -> kycService.decideKyc(userId, kycId, approve))
+                .isInstanceOf(ForbiddenOperationException.class)
+                .extracting("errorCode")
+                .isEqualTo("KYC_SELF_REVIEW_FORBIDDEN");
+
+        ReflectionTestUtils.setField(ownProfile, "status", KycStatus.APPROVED);
+        assertThatThrownBy(() -> kycService.decideKyc(adminId, kycId, approve))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .extracting("errorCode")
+                .isEqualTo("KYC_ALREADY_FINALIZED");
+
+        ReflectionTestUtils.setField(ownProfile, "status", KycStatus.REJECTED);
+        assertThatThrownBy(() -> kycService.decideKyc(adminId, kycId, approve))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .extracting("errorCode")
+                .isEqualTo("KYC_ALREADY_FINALIZED");
+
+        ReflectionTestUtils.setField(ownProfile, "status", KycStatus.PENDING);
+        when(userRepository.findById(adminId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> kycService.decideKyc(adminId, kycId, approve))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .extracting("errorCode")
                 .isEqualTo("USER_NOT_FOUND");

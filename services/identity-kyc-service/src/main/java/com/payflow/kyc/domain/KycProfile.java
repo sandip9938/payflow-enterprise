@@ -36,6 +36,7 @@ import org.hibernate.proxy.HibernateProxy;
 public class KycProfile extends BaseEntity {
 
     public static final int DOCUMENT_LAST4_LENGTH = 4;
+    public static final int MAX_REJECTION_REASON_LENGTH = 500;
     /** Shared separator rule reused by {@code ValidDocumentNumberValidator} so validation and extraction cannot drift. */
     public static final Pattern SEPARATOR_PATTERN = Pattern.compile("[ -]+");
     private static final Pattern LAST4_PATTERN = Pattern.compile("^[A-Z0-9]{4}$");
@@ -120,6 +121,51 @@ public class KycProfile extends BaseEntity {
         this.verifiedBy = null;
         this.verifiedAt = null;
         this.rejectionReason = null;
+    }
+
+    /**
+     * Approves a pending KYC profile, upgrading its tier to {@link KycTier#TIER_1} or
+     * {@link KycTier#TIER_2} and recording verifier identity and timestamp.
+     */
+    public void approve(KycTier targetTier, User verifier, Instant verifiedAt) {
+        if (this.status != KycStatus.PENDING) {
+            throw new IllegalStateException("Only PENDING KYC profiles can be approved");
+        }
+        Objects.requireNonNull(targetTier, "targetTier must not be null");
+        if (targetTier == KycTier.TIER_0) {
+            throw new IllegalArgumentException("Approval tier must be TIER_1 or TIER_2");
+        }
+        User validatedVerifier = Objects.requireNonNull(verifier, "verifier must not be null");
+        Instant validatedVerifiedAt = Objects.requireNonNull(verifiedAt, "verifiedAt must not be null");
+        this.tier = targetTier;
+        this.status = KycStatus.APPROVED;
+        this.verifiedBy = validatedVerifier;
+        this.verifiedAt = validatedVerifiedAt;
+        this.rejectionReason = null;
+    }
+
+    /**
+     * Rejects a pending KYC profile with a mandatory non-blank reason and records verifier
+     * identity and timestamp without upgrading tier.
+     */
+    public void reject(String rejectionReason, User verifier, Instant verifiedAt) {
+        if (this.status != KycStatus.PENDING) {
+            throw new IllegalStateException("Only PENDING KYC profiles can be rejected");
+        }
+        if (rejectionReason == null || rejectionReason.isBlank()) {
+            throw new IllegalArgumentException("rejectionReason must not be blank");
+        }
+        String trimmedReason = rejectionReason.trim();
+        if (trimmedReason.length() > MAX_REJECTION_REASON_LENGTH) {
+            throw new IllegalArgumentException(
+                    "rejectionReason must not exceed " + MAX_REJECTION_REASON_LENGTH + " characters");
+        }
+        User validatedVerifier = Objects.requireNonNull(verifier, "verifier must not be null");
+        Instant validatedVerifiedAt = Objects.requireNonNull(verifiedAt, "verifiedAt must not be null");
+        this.status = KycStatus.REJECTED;
+        this.verifiedBy = validatedVerifier;
+        this.verifiedAt = validatedVerifiedAt;
+        this.rejectionReason = trimmedReason;
     }
 
     public UUID getId() {

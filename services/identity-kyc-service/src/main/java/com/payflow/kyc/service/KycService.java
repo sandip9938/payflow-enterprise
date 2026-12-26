@@ -1,9 +1,13 @@
 package com.payflow.kyc.service;
 
 import com.payflow.common.exception.ConflictException;
+import com.payflow.common.exception.ForbiddenOperationException;
+import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.exception.ResourceNotFoundException;
 import com.payflow.identity.domain.User;
 import com.payflow.identity.repository.UserRepository;
+import com.payflow.kyc.api.AdminKycProfileResponse;
+import com.payflow.kyc.api.KycDecisionRequest;
 import com.payflow.kyc.api.KycProfileResponse;
 import com.payflow.kyc.api.KycSubmissionRequest;
 import com.payflow.kyc.config.KycLimitProperties;
@@ -11,6 +15,8 @@ import com.payflow.kyc.domain.KycProfile;
 import com.payflow.kyc.domain.KycStatus;
 import com.payflow.kyc.domain.KycTier;
 import com.payflow.kyc.repository.KycProfileRepository;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -38,19 +44,27 @@ public class KycService {
     private static final String KYC_APPROVED_CODE = "KYC_ALREADY_APPROVED";
     private static final String KYC_APPROVED_TITLE = "KYC Already Approved";
     private static final String KYC_APPROVED_DETAIL = "Your KYC profile is already approved.";
+    private static final String KYC_ALREADY_FINALIZED_CODE = "KYC_ALREADY_FINALIZED";
+    private static final String KYC_ALREADY_FINALIZED_TITLE = "KYC Already Finalized";
+    private static final String KYC_SELF_REVIEW_CODE = "KYC_SELF_REVIEW_FORBIDDEN";
+    private static final String KYC_SELF_REVIEW_TITLE = "Self-Review Not Allowed";
+    private static final String KYC_SELF_REVIEW_DETAIL = "Administrators cannot review their own KYC submission.";
 
     private final KycProfileRepository kycProfileRepository;
     private final UserRepository userRepository;
     private final KycLimitProperties kycLimitProperties;
+    private final Clock clock;
 
     public KycService(
             KycProfileRepository kycProfileRepository,
             UserRepository userRepository,
-            KycLimitProperties kycLimitProperties
+            KycLimitProperties kycLimitProperties,
+            Clock clock
     ) {
         this.kycProfileRepository = Objects.requireNonNull(kycProfileRepository, "kycProfileRepository must not be null");
         this.userRepository = Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.kycLimitProperties = Objects.requireNonNull(kycLimitProperties, "kycLimitProperties must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     /**
@@ -116,6 +130,59 @@ public class KycService {
                             kycLimitProperties.forTier(KycTier.TIER_0)
                     );
                 });
+    }
+
+    /**
+     * Approves or rejects a {@link KycStatus#PENDING} KYC profile under a pessimistic row lock,
+     * recording verifier identity and timestamp for compliance auditability.
+     *
+     * <p>Only {@code PENDING -> APPROVED} and {@code PENDING -> REJECTED} transitions are allowed.
+     * Approval defaults to {@link KycTier#TIER_1} when {@code tier} is omitted and upgrades limits
+     * accordingly; rejection requires a non-blank reason and preserves the existing tier.</p>
+     */
+    @Transactional
+    public AdminKycProfileResponse decideKyc(UUID adminUserId, UUID kycProfileId, KycDecisionRequest request) {
+        Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        Objects.requireNonNull(kycProfileId, "kycProfileId must not be null");
+        Objects.requireNonNull(request, "request must not be null");
+
+        KycProfile profile = kycProfileRepository.findByIdForUpdate(kycProfileId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "KYC_PROFILE_NOT_FOUND",
+                        "KYC profile was not found."));
+
+        if (profile.getUser().getId().equals(adminUserId)) {
+            throw new ForbiddenOperationException(
+                    KYC_SELF_REVIEW_CODE,
+                    KYC_SELF_REVIEW_TITLE,
+                    KYC_SELF_REVIEW_DETAIL);
+        }
+
+        if (profile.getStatus() != KycStatus.PENDING) {
+            throw new InvalidStateTransitionException(
+                    KYC_ALREADY_FINALIZED_CODE,
+                    KYC_ALREADY_FINALIZED_TITLE,
+                    "Cannot transition KYC profile from " + profile.getStatus() + " to " + request.decision() + ".");
+        }
+
+        User verifier = userRepository.findById(adminUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("USER_NOT_FOUND", "Admin user account was not found."));
+
+        Instant now = clock.instant();
+        if (request.decision() == KycStatus.APPROVED) {
+            KycTier targetTier = request.tier() != null ? request.tier() : KycTier.TIER_1;
+            profile.approve(targetTier, verifier, now);
+        } else if (request.decision() == KycStatus.REJECTED) {
+            profile.reject(request.rejectionReason(), verifier, now);
+        } else {
+            throw new IllegalArgumentException("Unsupported KYC decision: " + request.decision());
+        }
+
+        KycProfile saved = kycProfileRepository.saveAndFlush(profile);
+        log.info("KYC decision recorded [kycId={}, userId={}, verifiedBy={}, fromStatus={}, toStatus={}, tier={}]",
+                saved.getId(), saved.getUser().getId(), adminUserId, KycStatus.PENDING,
+                saved.getStatus(), saved.getTier());
+        return AdminKycProfileResponse.from(saved, kycLimitProperties.forTier(saved.getTier()));
     }
 
     private static ConflictException duplicatePendingConflict() {
