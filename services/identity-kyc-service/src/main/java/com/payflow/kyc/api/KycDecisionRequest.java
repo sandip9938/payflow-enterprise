@@ -1,5 +1,6 @@
 package com.payflow.kyc.api;
 
+import com.payflow.kyc.domain.KycProfile;
 import com.payflow.kyc.domain.KycStatus;
 import com.payflow.kyc.domain.KycTier;
 import jakarta.validation.constraints.NotNull;
@@ -15,7 +16,8 @@ public record KycDecisionRequest(
 
         KycTier tier,
 
-        @Size(max = 500, message = "Rejection reason must not exceed 500 characters")
+        @Size(max = KycProfile.MAX_REJECTION_REASON_LENGTH,
+                message = "Rejection reason must not exceed 500 characters")
         String rejectionReason
 ) {
 
