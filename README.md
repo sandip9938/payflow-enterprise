@@ -1,8 +1,8 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** **Issue #6** Spring Security 6 JWT utility, BCrypt(12), and deny-by-default filter chain implemented (under review)
-> **Architecture:** Modular Monolith · Double-Entry Ledger · Transactional Outbox  
-> **Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7)
+> **Status:** Restructured into **Microservices Architecture** (`payflow-common`, `api-gateway`, `identity-kyc-service` incl. Issues #1–#7)
+> **Architecture:** Multi-Module Maven Microservices · Database-per-Service · Double-Entry Ledger · Transactional Outbox
+> **Stack:** Java 21 · Spring Boot 3.4 · Spring Cloud Gateway 2024.0 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7, after backend)
 
 ---
 
@@ -19,6 +19,20 @@
 - **Compliance & Operations** (KYC tiers, velocity/risk alerts, immutable audit logs, daily ledger reconciliation)
 
 *(Note: Features listed above represent the planned roadmap. Check closed issues and merged PRs for currently implemented & verified functionality.)*
+
+---
+
+## Microservices Structure
+
+| Module | Type | Port | Database | Responsibility | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `libs/payflow-common` | Shared Library JAR | — | — | `BaseEntity`, `ClockConfig`, `CorrelationIdFilter`, `GlobalExceptionHandler` (RFC 7807), `PayFlowException*`, `PagedResponse`, `MoneyUtils` | Implemented |
+| `services/api-gateway` | Spring Cloud Gateway | `8080` | — | Edge routing, `X-Correlation-Id` propagation/sanitization, Actuator probes | Implemented |
+| `services/identity-kyc-service` | Microservice | `8081` | `payflow_identity` | Identity, BCrypt(12), JWT + rotating refresh tokens, RBAC, KYC (upcoming) | Auth Implemented (Issues #5–#7) |
+| `services/wallet-ledger-service` | Microservice | `8082` | `payflow_ledger` | Accounts, double-entry `journal_transactions` & `ledger_entries` (ACID core) | Planned (M3) |
+| `services/payment-service` | Microservice | `8083` | `payflow_payment` | Payments, idempotency, state machine, risk, audit, outbox | Planned (M4/M6) |
+| `services/merchant-service` | Microservice | `8084` | `payflow_merchant` | Merchants, hashed API keys, S2S payments, settlements | Planned (M5) |
+| `services/notification-webhook-service` | Microservice | `8085` | `payflow_webhook` | Async HMAC-SHA256 webhook delivery with retries & DLQ | Planned (M5) |
 
 ---
 
@@ -46,29 +60,34 @@
 - **Docker & Docker Compose** (required to run `./mvnw clean verify` / `.\mvnw.cmd clean verify` via Testcontainers PostgreSQL 16, as well as local PostgreSQL 16)
 - Maven is **not** required globally — use the included Maven Wrapper (`./mvnw` or `.\mvnw.cmd`).
 
-### 1. Start Local PostgreSQL 16
+### 1. Start Local Stack with Docker Compose
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 docker compose ps
 ```
+
+Default local services:
+- `identity-db` (PostgreSQL 16, bound to `127.0.0.1:5432`, DB: `payflow_identity`)
+- `identity-kyc-service` (bound to `127.0.0.1:8081`)
+- `api-gateway` (bound to `127.0.0.1:8080`)
 
 Default local credentials (override via environment variables as needed):
 
 | Variable | Default |
 | :--- | :--- |
-| `POSTGRES_DB` | `payflow` |
+| `POSTGRES_DB` | `payflow_identity` |
 | `POSTGRES_USER` | `payflow` |
 | `POSTGRES_PASSWORD` | `payflow_dev_secret` *(local dev only)* |
 | `POSTGRES_PORT` | `5432` |
 
-To stop PostgreSQL (keeping persisted data):
+To stop services (keeping persisted data):
 
 ```bash
 docker compose down
 ```
 
-### 2. Build & Verify
+### 2. Build & Verify (All Modules)
 
 ```bash
 # macOS / Linux / Git Bash
@@ -78,81 +97,49 @@ docker compose down
 .\mvnw.cmd clean verify
 ```
 
-### 3. Run the Application
+### 3. Run Individual Services Locally
 
-The default profile is `dev`. Override it with `SPRING_PROFILES_ACTIVE` (`dev`, `test`, or `prod`):
+Start `identity-db` first (`docker compose up -d identity-db`), then run each service:
 
 ```bash
-# Default (dev profile)
-./mvnw spring-boot:run
+# Identity & KYC service (port 8081)
+./mvnw -pl services/identity-kyc-service spring-boot:run
+
+# API Gateway (port 8080)
+./mvnw -pl services/api-gateway spring-boot:run
 
 # Windows PowerShell
-.\mvnw.cmd spring-boot:run
-
-# Production profile example (JWT_SECRET must be a Base64-encoded >= 256-bit key, e.g. generated with `openssl rand -base64 32`)
-SPRING_PROFILES_ACTIVE=prod JWT_SECRET="<base64-encoded-256-bit-secret>" ./mvnw spring-boot:run
-
-# Windows PowerShell (prod profile)
-$env:SPRING_PROFILES_ACTIVE="prod"; $env:JWT_SECRET="<base64-encoded-256-bit-secret>"; .\mvnw.cmd spring-boot:run
+.\mvnw.cmd -pl services/identity-kyc-service spring-boot:run
+.\mvnw.cmd -pl services/api-gateway spring-boot:run
 ```
 
-### 4. Verify Health Endpoint
-
-Actuator exposes only `health` and `info` (`prod` hides sensitive health details):
+### 4. Verify Health Endpoints
 
 ```bash
+# API Gateway health
 curl http://localhost:8080/actuator/health
+
+# Identity & KYC service health
+curl http://localhost:8081/actuator/health
 ```
 
 - Default `dev` profile (`show-details: always`, `probes.enabled: true`) returns `status: "UP"` along with `groups` (`liveness`, `readiness`) and `components`.
-- `prod` profile (`show-details: never`) returns:
+- `prod` profile (`show-details: never`) returns `{"status":"UP","groups":["liveness","readiness"]}`.
 
-```json
-{"status":"UP","groups":["liveness","readiness"]}
-```
+### 5. Build Service Docker Images
 
-Probe endpoints are also available at `/actuator/health/liveness` and `/actuator/health/readiness`.
-
-### 5. Build & Run with Docker
-
-The multi-stage image (`docker/Dockerfile`) compiles with Eclipse Temurin JDK 21, extracts Spring Boot layers, and runs on Eclipse Temurin JRE 21 as non-root user `payflow` (`10001:10001`) with a built-in readiness `HEALTHCHECK`:
+Each service has its own multi-stage non-root `Dockerfile` (`payflow` UID/GID `10001:10001`):
 
 ```bash
-docker build -f docker/Dockerfile -t payflow-enterprise:local .
+docker build -f services/api-gateway/Dockerfile -t payflow-api-gateway:local .
+docker build -f services/identity-kyc-service/Dockerfile -t payflow-identity-kyc-service:local .
 ```
 
-Run the container against the local Docker Compose PostgreSQL 16 instance (`payflow_dev_secret` below is strictly the local Compose default — never use it in real production environments, and always supply a freshly generated `JWT_SECRET` via `openssl rand -base64 32` rather than any dev/test default):
+Verify runtime users are non-root:
 
 ```bash
-# macOS / Windows (Docker Desktop — host.docker.internal resolves automatically)
-docker run --rm -p 8080:8080 \
-  -e SPRING_PROFILES_ACTIVE=prod \
-  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/payflow \
-  -e DB_USERNAME=payflow \
-  -e DB_PASSWORD=payflow_dev_secret \
-  -e JWT_SECRET="<base64-encoded-256-bit-secret>" \
-  payflow-enterprise:local
-```
-
-On native Linux Docker Engine, `host.docker.internal` does not resolve by default and `docker-compose.yml` binds host port `5432` to `127.0.0.1`. Attach the container directly to the Compose network instead (find the exact name with `docker network ls`, typically `<project-dir>_default`):
-
-```bash
-# Linux (attach to the Compose network)
-docker run --rm -p 8080:8080 \
-  --network payflow-enterprise_default \
-  -e SPRING_PROFILES_ACTIVE=prod \
-  -e DB_URL=jdbc:postgresql://payflow-postgres:5432/payflow \
-  -e DB_USERNAME=payflow \
-  -e DB_PASSWORD=payflow_dev_secret \
-  -e JWT_SECRET="<base64-encoded-256-bit-secret>" \
-  payflow-enterprise:local
-```
-
-Verify the runtime user is non-root:
-
-```bash
-docker run --rm --entrypoint id payflow-enterprise:local
-# uid=10001(payflow) gid=10001(payflow) groups=10001(payflow)
+docker run --rm --entrypoint id payflow-api-gateway:local
+docker run --rm --entrypoint id payflow-identity-kyc-service:local
 ```
 
 ---
@@ -161,5 +148,5 @@ docker run --rm --entrypoint id payflow-enterprise:local
 
 `.github/workflows/ci.yml` runs automatically on pushes and pull requests targeting `develop` and `main`:
 
-1. **Build & Verify (`JDK 21`)** — Checks out the repo, sets up Eclipse Temurin JDK 21 with Maven caching, runs `./mvnw -B verify` (unit tests + Testcontainers PostgreSQL 16 integration tests), and uploads Surefire/Failsafe reports on failure.
-2. **Docker Image Build & Non-Root Check** — Builds `docker/Dockerfile` and verifies that the container runtime UID is non-root (`!= 0`).
+1. **Build & Verify (`JDK 21`)** — Runs `./mvnw -B verify` across all Maven modules (`payflow-common`, `api-gateway`, `identity-kyc-service`), uploading Surefire/Failsafe reports on failure.
+2. **Docker Image Build & Non-Root Check** — Matrix builds both `services/api-gateway/Dockerfile` and `services/identity-kyc-service/Dockerfile`, confirming runtime UID `!= 0`.

@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: identity-kyc-service
+  profiles:
+    default: dev
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+
+payflow:
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER:payflow-enterprise}
+      access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}
+    refresh-token:
+      ttl: ${JWT_REFRESH_TOKEN_TTL:P7D}

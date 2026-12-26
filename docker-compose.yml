@@ -1,24 +1,63 @@
 services:
-  postgres:
+  identity-db:
     image: postgres:16-alpine
-    container_name: payflow-postgres
+    container_name: payflow-identity-db
     restart: unless-stopped
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-payflow}
+      POSTGRES_DB: ${POSTGRES_DB:-payflow_identity}
       POSTGRES_USER: ${POSTGRES_USER:-payflow}
       # Local development default only; override via environment variables outside local dev.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
     volumes:
-      - payflow_postgres_data:/var/lib/postgresql/data
+      - payflow_identity_db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-payflow} -d $${POSTGRES_DB:-payflow}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-payflow} -d $${POSTGRES_DB:-payflow_identity}"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
+  identity-kyc-service:
+    build:
+      context: .
+      dockerfile: services/identity-kyc-service/Dockerfile
+    container_name: payflow-identity-kyc-service
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://identity-db:5432/${POSTGRES_DB:-payflow_identity}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
+      # Local development default only; override via JWT_SECRET outside local dev.
+      JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: payflow-api-gateway
+    restart: unless-stopped
+    depends_on:
+      identity-kyc-service:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8080
+      IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      MERCHANT_SERVICE_URL: http://merchant-service:8084
+
 volumes:
-  payflow_postgres_data:
-    name: payflow_postgres_data
+  payflow_identity_db_data:
+    name: payflow_identity_db_data

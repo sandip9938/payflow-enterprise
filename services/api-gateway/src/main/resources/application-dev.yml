@@ -1,0 +1,10 @@
+management:
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    com.payflow.gateway: DEBUG
+    org.springframework.cloud.gateway: INFO

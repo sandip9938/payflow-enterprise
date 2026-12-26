@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:${POSTGRES_PORT:5432}/${POSTGRES_DB:payflow_identity}}
+    username: ${DB_USERNAME:${POSTGRES_USER:payflow}}
+    # Local development default only; override via environment variables outside local dev.
+    password: ${DB_PASSWORD:${POSTGRES_PASSWORD:payflow_dev_secret}}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    com.payflow: DEBUG
+    org.flywaydb: INFO
+
+payflow:
+  security:
+    jwt:
+      # Local development default only (Base64-encoded >= 256-bit key); override via JWT_SECRET outside local dev.
+      secret: ${JWT_SECRET:cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}

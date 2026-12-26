@@ -1,0 +1,52 @@
+spring:
+  application:
+    name: api-gateway
+  profiles:
+    default: dev
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  cloud:
+    gateway:
+      routes:
+        - id: identity-kyc-auth
+          uri: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}
+          predicates:
+            - Path=/api/v1/auth/**
+        - id: identity-kyc-kyc
+          uri: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}
+          predicates:
+            - Path=/api/v1/kyc/**,/api/v1/admin/kyc/**
+        - id: wallet-ledger-accounts
+          uri: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
+          predicates:
+            - Path=/api/v1/accounts/**,/api/v1/admin/accounts/**
+        - id: payment-core
+          uri: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}
+          predicates:
+            - Path=/api/v1/payments/**,/api/v1/transfers/**
+        - id: merchant-platform
+          uri: ${MERCHANT_SERVICE_URL:http://127.0.0.1:8084}
+          predicates:
+            - Path=/api/v1/merchants/**,/api/v1/merchant-payments/**,/api/v1/admin/settlements/**
+        - id: ops-risk-audit
+          uri: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}
+          predicates:
+            - Path=/api/v1/admin/risk-alerts/**,/api/v1/admin/reconciliation/**,/api/v1/admin/audit-logs/**
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
