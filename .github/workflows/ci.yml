@@ -37,7 +37,7 @@ jobs:
       - name: Ensure Maven Wrapper is executable
         run: chmod +x mvnw
 
-      - name: Run Maven verification (unit + Testcontainers integration tests)
+      - name: Run Maven verification across all modules (unit + Testcontainers ITs)
         run: ./mvnw -B verify
 
       - name: Upload test reports on failure
@@ -46,25 +46,34 @@ jobs:
         with:
           name: test-reports
           path: |
-            target/surefire-reports/**
-            target/failsafe-reports/**
+            **/target/surefire-reports/**
+            **/target/failsafe-reports/**
           if-no-files-found: ignore
 
   docker-build:
     name: Docker Image Build & Non-Root Check
     needs: build-and-test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - identity-kyc-service
+          - wallet-ledger-service
+          - payment-service
+          - merchant-service
+          - notification-webhook-service
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Build Docker image
-        run: docker build -f docker/Dockerfile -t payflow-enterprise:ci .
+      - name: Build ${{ matrix.service }} Docker image
+        run: docker build -f services/${{ matrix.service }}/Dockerfile -t payflow-${{ matrix.service }}:ci .
 
-      - name: Verify image runs as non-root user
+      - name: Verify ${{ matrix.service }} runs as non-root user
         run: |
-          USER_ID="$(docker run --rm --entrypoint id payflow-enterprise:ci -u)"
-          echo "Container runtime UID: ${USER_ID}"
+          USER_ID="$(docker run --rm --entrypoint id payflow-${{ matrix.service }}:ci -u)"
+          echo "${{ matrix.service }} runtime UID: ${USER_ID}"
           test "${USER_ID}" -ne 0

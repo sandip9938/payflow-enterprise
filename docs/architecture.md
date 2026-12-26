@@ -1,9 +1,23 @@
 # FinTech – PayFlow Enterprise: Architecture & Engineering Blueprint
 
-> **Document Scope:** Phases 1, 2, and 3 (Discovery, Technology & Architecture, Database & API Design)  
-> **Development Model:** Solo Java Backend Engineer (guided, issue-by-issue)  
-> **Architecture Style:** Modular Monolith (strict package-by-feature boundaries)  
-> **Primary Stack:** Java 21 · Spring Boot 3.4 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker
+> **Architecture Update (2026-12-26):** Restructured from Modular Monolith to a **Multi-Module Maven Microservices Architecture** (`libs/payflow-common`, `services/api-gateway`, `services/identity-kyc-service`, plus planned `wallet-ledger-service`, `payment-service`, `merchant-service`, and `notification-webhook-service`). See **ADR-Microservices Update** below; original ER/accounting/API/security designs remain valid per bounded context.
+
+> **Document Scope:** Phases 1, 2, and 3 (Discovery, Technology & Architecture, Database & API Design)
+> **Development Model:** Solo Java Backend Engineer (guided, issue-by-issue)
+> **Architecture Style:** Multi-Module Maven Microservices (Database-per-Service, Transactional Outbox + Kafka planned for M5)
+> **Primary Stack:** Java 21 · Spring Boot 3.4 · Spring Cloud Gateway 2024.0 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker
+
+### ADR Update: Microservices Service Breakdown
+
+| Module | Port | Own Database | Bounded Context / Why Grouped |
+| :--- | :--- | :--- | :--- |
+| `libs/payflow-common` | — | — | Shared technical library JAR (`BaseEntity`, `ClockConfig`, `CorrelationIdFilter`, `GlobalExceptionHandler`, `PayFlowException*`, `PagedResponse`, `MoneyUtils`). Zero business entities, zero DB. |
+| `services/api-gateway` | `8080` | — | Spring Cloud Gateway edge router forwarding `/api/v1/**` to backend services and propagating sanitized `X-Correlation-Id`. |
+| `services/identity-kyc-service` | `8081` | `payflow_identity` | Users, roles, refresh tokens, JWT issuance, KYC tiers & approval. (Implemented through Issue #7 auth lifecycle.) |
+| `services/wallet-ledger-service` | `8082` | `payflow_ledger` | Accounts + immutable double-entry `journal_transactions` & `ledger_entries`. Kept in **one DB** so `SUM(DEBIT) == SUM(CREDIT)` and `FOR UPDATE` locks stay strictly ACID without 2PC. |
+| `services/payment-service` | `8083` | `payflow_payment` | Payments, idempotency keys, state machine, risk alerts, audit logs, transactional outbox publisher (Kafka KRaft planned for M5). |
+| `services/merchant-service` | `8084` | `payflow_merchant` | Merchant onboarding, hashed API keys, S2S checkout, webhook endpoint registry, settlement payouts. |
+| `services/notification-webhook-service` | `8085` | `payflow_webhook` | Async event consumer delivering HMAC-SHA256 signed webhooks with exponential backoff and DLQ. |
 
 ---
 

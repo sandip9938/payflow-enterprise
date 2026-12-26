@@ -1,0 +1,44 @@
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: identity-kyc-auth
+          uri: ${IDENTITY_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/auth/**
+        - id: identity-kyc-kyc
+          uri: ${IDENTITY_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/kyc/**,/api/v1/admin/kyc/**
+        - id: wallet-ledger-accounts
+          uri: ${WALLET_LEDGER_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/accounts/**,/api/v1/admin/accounts/**
+        - id: payment-core
+          uri: ${PAYMENT_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/payments/**,/api/v1/transfers/**
+        - id: merchant-platform
+          uri: ${MERCHANT_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/merchants/**,/api/v1/merchant-payments/**,/api/v1/admin/settlements/**
+        - id: ops-risk-audit
+          uri: ${PAYMENT_SERVICE_URL}
+          predicates:
+            - Path=/api/v1/admin/risk-alerts/**,/api/v1/admin/reconciliation/**,/api/v1/admin/audit-logs/**
+
+server:
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.payflow.gateway: INFO
