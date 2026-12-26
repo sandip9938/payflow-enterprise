@@ -36,9 +36,10 @@ import org.hibernate.proxy.HibernateProxy;
 public class KycProfile extends BaseEntity {
 
     public static final int DOCUMENT_LAST4_LENGTH = 4;
+    /** Shared separator rule reused by {@code ValidDocumentNumberValidator} so validation and extraction cannot drift. */
+    public static final Pattern SEPARATOR_PATTERN = Pattern.compile("[ -]+");
     private static final Pattern LAST4_PATTERN = Pattern.compile("^[A-Z0-9]{4}$");
     private static final Pattern ALPHANUMERIC_PATTERN = Pattern.compile("^[A-Za-z0-9]+$");
-    private static final Pattern SEPARATOR_PATTERN = Pattern.compile("[\\s-]+");
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

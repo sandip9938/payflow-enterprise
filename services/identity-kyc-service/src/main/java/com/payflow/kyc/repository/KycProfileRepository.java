@@ -1,9 +1,13 @@
 package com.payflow.kyc.repository;
 
 import com.payflow.kyc.domain.KycProfile;
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /**
  * Spring Data JPA repository for {@link KycProfile}.
@@ -11,6 +15,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface KycProfileRepository extends JpaRepository<KycProfile, UUID> {
 
     Optional<KycProfile> findByUserId(UUID userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT k FROM KycProfile k WHERE k.user.id = :userId")
+    Optional<KycProfile> findByUserIdForUpdate(@Param("userId") UUID userId);
 
     boolean existsByUserId(UUID userId);
 }

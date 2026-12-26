@@ -67,7 +67,7 @@ public class KycService {
         User user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("USER_NOT_FOUND", "User account was not found."));
 
-        Optional<KycProfile> existingOpt = kycProfileRepository.findByUserId(currentUserId);
+        Optional<KycProfile> existingOpt = kycProfileRepository.findByUserIdForUpdate(currentUserId);
         KycProfile profile;
         if (existingOpt.isPresent()) {
             KycProfile existing = existingOpt.get();

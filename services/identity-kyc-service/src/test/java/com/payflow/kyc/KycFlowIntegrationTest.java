@@ -14,8 +14,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payflow.support.AbstractIntegrationTest;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,6 +74,14 @@ class KycFlowIntegrationTest extends AbstractIntegrationTest {
                 """
                 INSERT INTO kyc_profiles (user_id, tier, status, document_type, document_last4)
                 VALUES (?, 'TIER_0', 'PENDING', 'PASSPORT', '12345')
+                """,
+                userId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                """
+                INSERT INTO kyc_profiles (user_id, tier, status, document_type, document_last4)
+                VALUES (?, 'TIER_0', 'PENDING', 'PASSPORT', 'ab12')
                 """,
                 userId))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -218,6 +232,55 @@ class KycFlowIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void concurrentResubmissionOfRejectedProfileAllowsOnlyOneSuccessAndReturns409() throws Exception {
+        RegisteredUser user = registerUser("kyc.concurrent@payflow.dev");
+        UUID userId = UUID.fromString(user.userId());
+
+        mockMvc.perform(post("/api/v1/kyc/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "documentType", "PASSPORT",
+                                "documentNumber", "P1234567"
+                        ))))
+                .andExpect(status().isCreated());
+
+        jdbcTemplate.update(
+                """
+                UPDATE kyc_profiles
+                SET status = 'REJECTED', verified_at = NOW(), rejection_reason = 'Blurry image'
+                WHERE user_id = ?
+                """,
+                userId);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = executor.submit(() -> submitConcurrently(
+                    user.accessToken(), "NATIONAL_ID", "1111-2222-3333", ready, start));
+            Future<Integer> second = executor.submit(() -> submitConcurrently(
+                    user.accessToken(), "DRIVERS_LICENSE", "DL-4444-5555", ready, start));
+
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            List<Integer> statuses = List.of(
+                    first.get(15, TimeUnit.SECONDS),
+                    second.get(15, TimeUnit.SECONDS));
+            assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        String persistedStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM kyc_profiles WHERE user_id = ?",
+                String.class,
+                userId);
+        assertThat(persistedStatus).isEqualTo("PENDING");
+    }
+
+    @Test
     void kycEndpointsRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/v1/kyc/me"))
                 .andExpect(status().isUnauthorized())
@@ -231,6 +294,27 @@ class KycFlowIntegrationTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    private int submitConcurrently(
+            String accessToken,
+            String documentType,
+            String documentNumber,
+            CountDownLatch ready,
+            CountDownLatch start
+    ) throws Exception {
+        ready.countDown();
+        assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+        return mockMvc.perform(post("/api/v1/kyc/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "documentType", documentType,
+                                "documentNumber", documentNumber
+                        ))))
+                .andReturn()
+                .getResponse()
+                .getStatus();
     }
 
     private RegisteredUser registerUser(String email) throws Exception {

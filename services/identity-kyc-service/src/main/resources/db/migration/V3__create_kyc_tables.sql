@@ -19,7 +19,7 @@ CREATE TABLE kyc_profiles (
     CONSTRAINT chk_kyc_profiles_tier CHECK (tier IN ('TIER_0', 'TIER_1', 'TIER_2')),
     CONSTRAINT chk_kyc_profiles_status CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
     CONSTRAINT chk_kyc_profiles_document_type CHECK (document_type IN ('PASSPORT', 'NATIONAL_ID', 'DRIVERS_LICENSE', 'TAX_ID')),
-    CONSTRAINT chk_kyc_profiles_document_last4_format CHECK (document_last4 ~ '^[A-Za-z0-9]{4}$'),
+    CONSTRAINT chk_kyc_profiles_document_last4_format CHECK (document_last4 ~ '^[A-Z0-9]{4}$'),
     CONSTRAINT chk_kyc_profiles_rejection_reason CHECK (
         (status = 'REJECTED' AND rejection_reason IS NOT NULL AND btrim(rejection_reason) <> '')
         OR (status <> 'REJECTED' AND rejection_reason IS NULL)

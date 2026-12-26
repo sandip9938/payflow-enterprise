@@ -59,7 +59,7 @@ class KycServiceTest {
         UUID userId = UUID.randomUUID();
         User user = userWithId(userId, "alice@payflow.dev");
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(kycProfileRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(kycProfileRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.empty());
         when(kycProfileRepository.saveAndFlush(any(KycProfile.class))).thenAnswer(inv -> {
             KycProfile p = inv.getArgument(0);
             ReflectionTestUtils.setField(p, "id", UUID.randomUUID());
@@ -91,7 +91,7 @@ class KycServiceTest {
         User user = userWithId(userId, "alice@payflow.dev");
         KycProfile pending = new KycProfile(user, KycDocumentType.PASSPORT, "1234");
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(kycProfileRepository.findByUserId(userId)).thenReturn(Optional.of(pending));
+        when(kycProfileRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(pending));
 
         assertThatThrownBy(() -> kycService.submitKyc(
                 userId,
@@ -123,7 +123,7 @@ class KycServiceTest {
         ReflectionTestUtils.setField(rejected, "rejectionReason", "Unreadable photo");
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(kycProfileRepository.findByUserId(userId)).thenReturn(Optional.of(rejected));
+        when(kycProfileRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(rejected));
         when(kycProfileRepository.saveAndFlush(rejected)).thenReturn(rejected);
 
         KycProfileResponse response = kycService.submitKyc(
@@ -143,7 +143,7 @@ class KycServiceTest {
         UUID userId = UUID.randomUUID();
         User user = userWithId(userId, "alice@payflow.dev");
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(kycProfileRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(kycProfileRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.empty());
         when(kycProfileRepository.saveAndFlush(any(KycProfile.class)))
                 .thenThrow(new DataIntegrityViolationException("duplicate key violates uk_kyc_profiles_user_id"));
 

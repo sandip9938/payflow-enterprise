@@ -13,7 +13,6 @@ public class ValidDocumentNumberValidator implements ConstraintValidator<ValidDo
     private static final int MIN_RAW_LENGTH = 4;
     private static final int MAX_RAW_LENGTH = 32;
     private static final Pattern ALLOWED_CHARS = Pattern.compile("^[A-Za-z0-9 -]+$");
-    private static final Pattern SEPARATORS = Pattern.compile("[ -]+");
 
     @Override
     public boolean isValid(String value, ConstraintValidatorContext context) {
@@ -27,7 +26,7 @@ public class ValidDocumentNumberValidator implements ConstraintValidator<ValidDo
         if (!ALLOWED_CHARS.matcher(trimmed).matches()) {
             return false;
         }
-        String compact = SEPARATORS.matcher(trimmed).replaceAll("");
+        String compact = KycProfile.SEPARATOR_PATTERN.matcher(trimmed).replaceAll("");
         return compact.length() >= KycProfile.DOCUMENT_LAST4_LENGTH;
     }
 }
