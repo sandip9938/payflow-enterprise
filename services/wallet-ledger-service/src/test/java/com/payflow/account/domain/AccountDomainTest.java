@@ -1,0 +1,114 @@
+package com.payflow.account.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+class AccountDomainTest {
+
+    @Test
+    void createPersonalInitializesZeroScaleFourBalanceAndActiveStatus() {
+        UUID ownerId = UUID.randomUUID();
+        Account wallet = Account.createPersonal("PFW-P-0123456789ABCDEF", ownerId, " inr ");
+
+        assertThat(wallet.getAccountNumber()).isEqualTo("PFW-P-0123456789ABCDEF");
+        assertThat(wallet.getOwnerUserId()).isEqualTo(ownerId);
+        assertThat(wallet.getMerchantId()).isNull();
+        assertThat(wallet.getAccountType()).isEqualTo(AccountType.PERSONAL);
+        assertThat(wallet.getCurrency()).isEqualTo("INR");
+        assertThat(wallet.getBalance()).isEqualByComparingTo("0.0000");
+        assertThat(wallet.getBalance().scale()).isEqualTo(4);
+        assertThat(wallet.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(wallet.isSystemAccount()).isFalse();
+    }
+
+    @Test
+    void createMerchantAllowsOptionalOwnerUserId() {
+        UUID merchantId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        Account wallet = Account.createMerchant("PFW-M-ABCDEF0123456789", merchantId, ownerId, "usd");
+
+        assertThat(wallet.getMerchantId()).isEqualTo(merchantId);
+        assertThat(wallet.getOwnerUserId()).isEqualTo(ownerId);
+        assertThat(wallet.getAccountType()).isEqualTo(AccountType.MERCHANT);
+        assertThat(wallet.getCurrency()).isEqualTo("USD");
+        assertThat(wallet.getBalance()).isEqualByComparingTo("0.0000");
+        assertThat(wallet.isSystemAccount()).isFalse();
+    }
+
+    @Test
+    void rejectsNegativeBalanceForNonSystemAccountsAndAllowsForSystemAccounts() {
+        UUID ownerId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> new Account(
+                "PFW-P-NEG", ownerId, null, AccountType.PERSONAL, "INR",
+                new BigDecimal("-0.01"), AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("negative");
+
+        assertThatThrownBy(() -> new Account(
+                "PFW-M-NEG", null, merchantId, AccountType.MERCHANT, "INR",
+                new BigDecimal("-1.00"), AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("negative");
+
+        Account clearing = new Account(
+                "SYS-CLEARING-INR", null, null, AccountType.SYSTEM_CLEARING, "INR",
+                new BigDecimal("-500.00"), AccountStatus.ACTIVE);
+        assertThat(clearing.isSystemAccount()).isTrue();
+        assertThat(clearing.getBalance()).isEqualByComparingTo("-500.0000");
+    }
+
+    @Test
+    void enforcesOwnerShapeAndCurrencyAndAccountNumberInvariants() {
+        UUID id = UUID.randomUUID();
+
+        assertThatThrownBy(() -> new Account(
+                "ACC-1", null, null, AccountType.PERSONAL, "INR", BigDecimal.ZERO, AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Account(
+                "ACC-2", id, id, AccountType.PERSONAL, "INR", BigDecimal.ZERO, AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Account(
+                "ACC-3", id, null, AccountType.MERCHANT, "INR", BigDecimal.ZERO, AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Account(
+                "ACC-4", id, null, AccountType.SYSTEM_CLEARING, "INR", BigDecimal.ZERO, AccountStatus.ACTIVE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Account.normalizeCurrency("IN"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Account.normalizeCurrency("12A"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Account.createPersonal("X".repeat(33), id, "INR"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void equalsAndHashCodeUsePersistentIdOnly() {
+        UUID ownerId = UUID.randomUUID();
+        Account a = Account.createPersonal("PFW-P-1111111111111111", ownerId, "INR");
+        Account b = Account.createPersonal("PFW-P-1111111111111111", ownerId, "INR");
+        assertThat(a).isNotEqualTo(b);
+        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+
+        UUID entityId = UUID.randomUUID();
+        ReflectionTestUtils.setField(a, "id", entityId);
+        ReflectionTestUtils.setField(b, "id", entityId);
+        assertThat(a).isEqualTo(b);
+        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+    }
+
+    @Test
+    void systemAccountClassificationMatchesExpectedTypes() {
+        assertThat(AccountType.SYSTEM_CLEARING.isSystemAccount()).isTrue();
+        assertThat(AccountType.SYSTEM_FEE_REVENUE.isSystemAccount()).isTrue();
+        assertThat(AccountType.SYSTEM_SETTLEMENT.isSystemAccount()).isTrue();
+        assertThat(AccountType.PERSONAL.isSystemAccount()).isFalse();
+        assertThat(AccountType.MERCHANT.isSystemAccount()).isFalse();
+    }
+}

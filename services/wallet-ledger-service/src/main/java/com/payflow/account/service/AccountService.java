@@ -1,0 +1,171 @@
+package com.payflow.account.service;
+
+import com.payflow.account.domain.Account;
+import com.payflow.account.domain.AccountType;
+import com.payflow.account.repository.AccountRepository;
+import com.payflow.common.exception.ResourceNotFoundException;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+
+/**
+ * Provisions personal and merchant wallets idempotently and resolves seeded platform system accounts.
+ *
+ * <p>Unique-constraint race recovery executes outside the aborted write transaction via
+ * {@link TransactionOperations} so PostgreSQL never sees a follow-up query on a failed transaction.</p>
+ */
+@Service
+public class AccountService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccountService.class);
+    private static final String PERSONAL_UNIQUE_INDEX = "ux_accounts_personal_owner_currency";
+    private static final String MERCHANT_UNIQUE_INDEX = "ux_accounts_merchant_currency";
+    private static final String ACCOUNT_NUMBER_UNIQUE_CONSTRAINT = "uk_accounts_account_number";
+
+    private final AccountRepository accountRepository;
+    private final AccountNumberGenerator accountNumberGenerator;
+    private final AccountProvisioningProperties provisioningProperties;
+    private final TransactionOperations transactionOperations;
+
+    public AccountService(
+            AccountRepository accountRepository,
+            AccountNumberGenerator accountNumberGenerator,
+            AccountProvisioningProperties provisioningProperties,
+            TransactionOperations transactionOperations
+    ) {
+        this.accountRepository = Objects.requireNonNull(accountRepository, "accountRepository must not be null");
+        this.accountNumberGenerator = Objects.requireNonNull(
+                accountNumberGenerator, "accountNumberGenerator must not be null");
+        this.provisioningProperties = Objects.requireNonNull(
+                provisioningProperties, "provisioningProperties must not be null");
+        this.transactionOperations = Objects.requireNonNull(
+                transactionOperations, "transactionOperations must not be null");
+    }
+
+    /**
+     * Idempotently provisions an active personal wallet in the configured default currency.
+     */
+    public AccountProvisioningResult provisionPersonalWallet(UUID ownerUserId) {
+        return provisionPersonalWallet(ownerUserId, provisioningProperties.defaultCurrency());
+    }
+
+    /**
+     * Idempotently provisions an active personal wallet with {@code 0.0000} balance for
+     * {@code (ownerUserId, currency)}. Concurrent duplicate calls safely return the winning wallet.
+     */
+    public AccountProvisioningResult provisionPersonalWallet(UUID ownerUserId, String currency) {
+        Objects.requireNonNull(ownerUserId, "ownerUserId must not be null");
+        String normalizedCurrency = normalizeOrDefaultCurrency(currency);
+
+        Optional<Account> existing = accountRepository.findByOwnerUserIdAndAccountTypeAndCurrency(
+                ownerUserId, AccountType.PERSONAL, normalizedCurrency);
+        if (existing.isPresent()) {
+            return new AccountProvisioningResult(existing.get(), false);
+        }
+
+        String accountNumber = accountNumberGenerator.forPersonalWallet(ownerUserId, normalizedCurrency);
+        try {
+            Account saved = Objects.requireNonNull(transactionOperations.execute(status -> {
+                Account wallet = Account.createPersonal(accountNumber, ownerUserId, normalizedCurrency);
+                return accountRepository.saveAndFlush(wallet);
+            }));
+            log.info("Provisioned personal wallet [accountId={}, accountNumber={}, ownerUserId={}, currency={}]",
+                    saved.getId(), saved.getAccountNumber(), ownerUserId, normalizedCurrency);
+            return new AccountProvisioningResult(saved, true);
+        } catch (DataIntegrityViolationException ex) {
+            if (!isUniqueViolation(ex, PERSONAL_UNIQUE_INDEX, ACCOUNT_NUMBER_UNIQUE_CONSTRAINT)) {
+                throw ex;
+            }
+            Account winner = accountRepository
+                    .findByOwnerUserIdAndAccountTypeAndCurrency(ownerUserId, AccountType.PERSONAL, normalizedCurrency)
+                    .orElseThrow(() -> ex);
+            log.debug("Personal wallet already provisioned concurrently [accountId={}, ownerUserId={}, currency={}]",
+                    winner.getId(), ownerUserId, normalizedCurrency);
+            return new AccountProvisioningResult(winner, false);
+        }
+    }
+
+    /**
+     * Idempotently provisions an active merchant wallet with {@code 0.0000} balance for
+     * {@code (merchantId, currency)}. Concurrent duplicate calls safely return the winning wallet.
+     */
+    public AccountProvisioningResult provisionMerchantWallet(UUID merchantId, UUID ownerUserId, String currency) {
+        Objects.requireNonNull(merchantId, "merchantId must not be null");
+        String normalizedCurrency = normalizeOrDefaultCurrency(currency);
+
+        Optional<Account> existing = accountRepository.findByMerchantIdAndAccountTypeAndCurrency(
+                merchantId, AccountType.MERCHANT, normalizedCurrency);
+        if (existing.isPresent()) {
+            return new AccountProvisioningResult(existing.get(), false);
+        }
+
+        String accountNumber = accountNumberGenerator.forMerchantWallet(merchantId, normalizedCurrency);
+        try {
+            Account saved = Objects.requireNonNull(transactionOperations.execute(status -> {
+                Account wallet = Account.createMerchant(accountNumber, merchantId, ownerUserId, normalizedCurrency);
+                return accountRepository.saveAndFlush(wallet);
+            }));
+            log.info("Provisioned merchant wallet [accountId={}, accountNumber={}, merchantId={}, currency={}]",
+                    saved.getId(), saved.getAccountNumber(), merchantId, normalizedCurrency);
+            return new AccountProvisioningResult(saved, true);
+        } catch (DataIntegrityViolationException ex) {
+            if (!isUniqueViolation(ex, MERCHANT_UNIQUE_INDEX, ACCOUNT_NUMBER_UNIQUE_CONSTRAINT)) {
+                throw ex;
+            }
+            Account winner = accountRepository
+                    .findByMerchantIdAndAccountTypeAndCurrency(merchantId, AccountType.MERCHANT, normalizedCurrency)
+                    .orElseThrow(() -> ex);
+            log.debug("Merchant wallet already provisioned concurrently [accountId={}, merchantId={}, currency={}]",
+                    winner.getId(), merchantId, normalizedCurrency);
+            return new AccountProvisioningResult(winner, false);
+        }
+    }
+
+    /**
+     * Looks up a seeded platform system account for the requested currency.
+     */
+    @Transactional(readOnly = true)
+    public Account getSystemAccount(AccountType accountType, String currency) {
+        Objects.requireNonNull(accountType, "accountType must not be null");
+        if (!accountType.isSystemAccount()) {
+            throw new IllegalArgumentException("Account type " + accountType + " is not a system account");
+        }
+        String normalizedCurrency = normalizeOrDefaultCurrency(currency);
+        return accountRepository.findByAccountTypeAndCurrency(accountType, normalizedCurrency)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SYSTEM_ACCOUNT_NOT_FOUND",
+                        "System account " + accountType + " for currency " + normalizedCurrency + " was not found."
+                ));
+    }
+
+    private String normalizeOrDefaultCurrency(String currency) {
+        String candidate = (currency == null || currency.isBlank())
+                ? provisioningProperties.defaultCurrency()
+                : currency;
+        return Account.normalizeCurrency(candidate);
+    }
+
+    private static boolean isUniqueViolation(DataIntegrityViolationException ex, String... constraintNames) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            String message = cursor.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase(Locale.ROOT);
+                for (String name : constraintNames) {
+                    if (lower.contains(name.toLowerCase(Locale.ROOT))) {
+                        return true;
+                    }
+                }
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+}
