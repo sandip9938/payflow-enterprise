@@ -12,14 +12,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Provisions personal and merchant wallets idempotently and resolves seeded platform system accounts.
  *
- * <p>Unique-constraint race recovery executes outside the aborted write transaction via
- * {@link TransactionOperations} so PostgreSQL never sees a follow-up query on a failed transaction.</p>
+ * <p>Each insert executes inside an explicit {@link TransactionDefinition#PROPAGATION_REQUIRES_NEW}
+ * transaction backed by {@link PlatformTransactionManager} so a concurrent unique-constraint
+ * violation rolls back only the inner write attempt and never poisons an outer transaction.
+ * Post-race recovery lookups run in a clean {@code REQUIRES_NEW} read-only transaction.</p>
  */
 @Service
 public class AccountService {
@@ -32,21 +36,28 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final AccountNumberGenerator accountNumberGenerator;
     private final AccountProvisioningProperties provisioningProperties;
-    private final TransactionOperations transactionOperations;
+    private final TransactionTemplate requiresNewWriteTemplate;
+    private final TransactionTemplate requiresNewReadTemplate;
 
     public AccountService(
             AccountRepository accountRepository,
             AccountNumberGenerator accountNumberGenerator,
             AccountProvisioningProperties provisioningProperties,
-            TransactionOperations transactionOperations
+            PlatformTransactionManager transactionManager
     ) {
         this.accountRepository = Objects.requireNonNull(accountRepository, "accountRepository must not be null");
         this.accountNumberGenerator = Objects.requireNonNull(
                 accountNumberGenerator, "accountNumberGenerator must not be null");
         this.provisioningProperties = Objects.requireNonNull(
                 provisioningProperties, "provisioningProperties must not be null");
-        this.transactionOperations = Objects.requireNonNull(
-                transactionOperations, "transactionOperations must not be null");
+        Objects.requireNonNull(transactionManager, "transactionManager must not be null");
+
+        this.requiresNewWriteTemplate = new TransactionTemplate(transactionManager);
+        this.requiresNewWriteTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        this.requiresNewReadTemplate = new TransactionTemplate(transactionManager);
+        this.requiresNewReadTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewReadTemplate.setReadOnly(true);
     }
 
     /**
@@ -72,7 +83,7 @@ public class AccountService {
 
         String accountNumber = accountNumberGenerator.forPersonalWallet(ownerUserId, normalizedCurrency);
         try {
-            Account saved = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Account saved = Objects.requireNonNull(requiresNewWriteTemplate.execute(status -> {
                 Account wallet = Account.createPersonal(accountNumber, ownerUserId, normalizedCurrency);
                 return accountRepository.saveAndFlush(wallet);
             }));
@@ -83,8 +94,9 @@ public class AccountService {
             if (!isUniqueViolation(ex, PERSONAL_UNIQUE_INDEX, ACCOUNT_NUMBER_UNIQUE_CONSTRAINT)) {
                 throw ex;
             }
-            Account winner = accountRepository
-                    .findByOwnerUserIdAndAccountTypeAndCurrency(ownerUserId, AccountType.PERSONAL, normalizedCurrency)
+            Account winner = Objects.requireNonNull(requiresNewReadTemplate.execute(status ->
+                            accountRepository.findByOwnerUserIdAndAccountTypeAndCurrency(
+                                    ownerUserId, AccountType.PERSONAL, normalizedCurrency)))
                     .orElseThrow(() -> ex);
             log.debug("Personal wallet already provisioned concurrently [accountId={}, ownerUserId={}, currency={}]",
                     winner.getId(), ownerUserId, normalizedCurrency);
@@ -108,7 +120,7 @@ public class AccountService {
 
         String accountNumber = accountNumberGenerator.forMerchantWallet(merchantId, normalizedCurrency);
         try {
-            Account saved = Objects.requireNonNull(transactionOperations.execute(status -> {
+            Account saved = Objects.requireNonNull(requiresNewWriteTemplate.execute(status -> {
                 Account wallet = Account.createMerchant(accountNumber, merchantId, ownerUserId, normalizedCurrency);
                 return accountRepository.saveAndFlush(wallet);
             }));
@@ -119,8 +131,9 @@ public class AccountService {
             if (!isUniqueViolation(ex, MERCHANT_UNIQUE_INDEX, ACCOUNT_NUMBER_UNIQUE_CONSTRAINT)) {
                 throw ex;
             }
-            Account winner = accountRepository
-                    .findByMerchantIdAndAccountTypeAndCurrency(merchantId, AccountType.MERCHANT, normalizedCurrency)
+            Account winner = Objects.requireNonNull(requiresNewReadTemplate.execute(status ->
+                            accountRepository.findByMerchantIdAndAccountTypeAndCurrency(
+                                    merchantId, AccountType.MERCHANT, normalizedCurrency)))
                     .orElseThrow(() -> ex);
             log.debug("Merchant wallet already provisioned concurrently [accountId={}, merchantId={}, currency={}]",
                     winner.getId(), merchantId, normalizedCurrency);

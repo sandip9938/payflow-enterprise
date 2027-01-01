@@ -17,7 +17,7 @@ import org.springframework.web.client.RestClient;
 public class HttpWalletProvisioningClient implements WalletProvisioningClient {
 
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Service-Token";
-    public static final String PROVISION_PERSONAL_PATH = "/internal/v1/accounts/personal";
+    public static final String PROVISION_PERSONAL_PATH = "internal/v1/accounts/personal";
 
     private final RestClient restClient;
     private final WalletLedgerClientProperties properties;

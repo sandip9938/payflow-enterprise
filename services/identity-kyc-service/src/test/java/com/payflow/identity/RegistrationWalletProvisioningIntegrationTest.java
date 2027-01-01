@@ -2,7 +2,9 @@ package com.payflow.identity;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -10,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payflow.identity.integration.WalletProvisioningClient;
+import com.payflow.identity.service.UserRegisteredEvent;
 import com.payflow.support.AbstractIntegrationTest;
 import java.util.Map;
 import java.util.UUID;
@@ -17,12 +20,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @AutoConfigureMockMvc
 @TestPropertySource(properties = "payflow.wallet-ledger.provisioning-enabled=true")
@@ -36,6 +42,12 @@ class RegistrationWalletProvisioningIntegrationTest extends AbstractIntegrationT
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @MockitoBean
     private WalletProvisioningClient walletProvisioningClient;
@@ -87,6 +99,19 @@ class RegistrationWalletProvisioningIntegrationTest extends AbstractIntegrationT
                         .content(invalidPayload))
                 .andExpect(status().isBadRequest());
 
-        verify(walletProvisioningClient, org.mockito.Mockito.never()).provisionPersonalWallet(any(), any());
+        verify(walletProvisioningClient, never()).provisionPersonalWallet(any(), any());
+    }
+
+    @Test
+    void rolledBackTransactionDoesNotInvokeWalletProvisioning() {
+        UUID userId = UUID.randomUUID();
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+
+        txTemplate.executeWithoutResult(status -> {
+            eventPublisher.publishEvent(new UserRegisteredEvent(userId));
+            status.setRollbackOnly();
+        });
+
+        verifyNoInteractions(walletProvisioningClient);
     }
 }

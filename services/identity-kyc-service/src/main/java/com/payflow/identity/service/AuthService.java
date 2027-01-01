@@ -117,7 +117,7 @@ public class AuthService {
 
             IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(saved);
             String accessToken = generateAccessToken(saved);
-            eventPublisher.publishEvent(new UserRegisteredEvent(saved.getId(), saved.getEmail()));
+            eventPublisher.publishEvent(new UserRegisteredEvent(saved.getId()));
 
             log.info("Registered new user [userId={}]", saved.getId());
             return toAuthResponse(saved, accessToken, refreshToken);

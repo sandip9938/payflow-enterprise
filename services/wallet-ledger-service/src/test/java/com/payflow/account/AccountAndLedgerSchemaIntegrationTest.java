@@ -30,6 +30,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @AutoConfigureMockMvc
 class AccountAndLedgerSchemaIntegrationTest extends AbstractIntegrationTest {
@@ -47,6 +49,9 @@ class AccountAndLedgerSchemaIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @AfterEach
     void cleanUpNonSystemRows() {
@@ -235,7 +240,7 @@ class AccountAndLedgerSchemaIntegrationTest extends AbstractIntegrationTest {
             List<Future<AccountProvisioningResult>> futures = java.util.stream.IntStream.range(0, threads)
                     .mapToObj(i -> executor.submit(() -> {
                         ready.countDown();
-                        start.await(5, TimeUnit.SECONDS);
+                        assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
                         return accountService.provisionPersonalWallet(ownerId, "INR");
                     }))
                     .toList();
@@ -258,5 +263,23 @@ class AccountAndLedgerSchemaIntegrationTest extends AbstractIntegrationTest {
                 Integer.class,
                 ownerId);
         assertThat(dbCount).isEqualTo(1);
+    }
+
+    @Test
+    void provisioningInsideOuterTransactionDoesNotPoisonOuterTransaction() {
+        UUID existingOwnerId = UUID.randomUUID();
+        AccountProvisioningResult created = accountService.provisionPersonalWallet(existingOwnerId, "INR");
+        assertThat(created.created()).isTrue();
+
+        TransactionTemplate outerTx = new TransactionTemplate(transactionManager);
+        AccountProvisioningResult result = outerTx.execute(status -> {
+            AccountProvisioningResult replay = accountService.provisionPersonalWallet(existingOwnerId, "INR");
+            assertThat(status.isRollbackOnly()).isFalse();
+            return replay;
+        });
+
+        assertThat(result).isNotNull();
+        assertThat(result.created()).isFalse();
+        assertThat(result.account().getId()).isEqualTo(created.account().getId());
     }
 }

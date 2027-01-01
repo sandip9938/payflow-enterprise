@@ -152,7 +152,7 @@ class AuthServiceTest {
         assertThat(profile.fullName()).isEqualTo("Alice Doe");
         assertThat(profile.status()).isEqualTo(UserStatus.ACTIVE);
         assertThat(profile.roles()).containsExactly(RoleName.ROLE_USER);
-        verify(eventPublisher).publishEvent(new UserRegisteredEvent(userId, "alice@payflow.dev"));
+        verify(eventPublisher).publishEvent(new UserRegisteredEvent(userId));
     }
 
     @Test
