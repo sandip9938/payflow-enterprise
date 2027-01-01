@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -58,6 +59,9 @@ class AuthServiceTest {
 
     @Mock
     private RefreshTokenService refreshTokenService;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private PasswordEncoder passwordEncoder;
     private AtomicBoolean insideTransaction;
@@ -104,7 +108,8 @@ class AuthServiceTest {
                 jwtTokenService,
                 jwtProperties,
                 refreshTokenService,
-                transactionOperations
+                transactionOperations,
+                eventPublisher
         );
     }
 
@@ -147,6 +152,7 @@ class AuthServiceTest {
         assertThat(profile.fullName()).isEqualTo("Alice Doe");
         assertThat(profile.status()).isEqualTo(UserStatus.ACTIVE);
         assertThat(profile.roles()).containsExactly(RoleName.ROLE_USER);
+        verify(eventPublisher).publishEvent(new UserRegisteredEvent(userId, "alice@payflow.dev"));
     }
 
     @Test

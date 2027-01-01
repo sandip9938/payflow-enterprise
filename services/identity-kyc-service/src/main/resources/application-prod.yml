@@ -38,3 +38,6 @@ payflow:
       secret: ${JWT_SECRET}
       issuer: ${JWT_ISSUER:payflow-enterprise}
       access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}
+  wallet-ledger:
+    base-url: ${WALLET_LEDGER_SERVICE_URL}
+    internal-service-token: ${INTERNAL_SERVICE_TOKEN}
