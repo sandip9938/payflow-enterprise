@@ -20,6 +20,7 @@ import com.payflow.payment.service.IdempotencyService;
 import com.payflow.payment.service.PaymentHttpResult;
 import com.payflow.payment.service.PaymentQueryService;
 import com.payflow.payment.service.PaymentService;
+import com.payflow.payment.service.RefundService;
 import com.payflow.payment.service.TransferService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -76,6 +77,9 @@ class PaymentControllerWebMvcTest {
 
     @MockitoBean
     private PaymentQueryService paymentQueryService;
+
+    @MockitoBean
+    private RefundService refundService;
 
     @Test
     void enforcesAuthRbacAndAmountScaleValidation() throws Exception {
@@ -199,6 +203,17 @@ class PaymentControllerWebMvcTest {
                         .content(transferBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"));
+
+        UUID paymentId = UUID.randomUUID();
+        mockMvc.perform(post("/api/v1/payments/" + paymentId + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-deny-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10.00}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        verifyNoInteractions(refundService);
     }
 
     private static String mintToken(UUID userId, Set<RoleName> roles) {

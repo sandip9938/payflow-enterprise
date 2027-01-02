@@ -3,6 +3,7 @@ package com.payflow.payment.api;
 import com.payflow.common.web.PagedResponse;
 import com.payflow.payment.api.dto.DepositRequest;
 import com.payflow.payment.api.dto.PaymentSummaryResponse;
+import com.payflow.payment.api.dto.RefundRequest;
 import com.payflow.payment.api.dto.TransferRequest;
 import com.payflow.payment.domain.PaymentStatus;
 import com.payflow.payment.domain.PaymentType;
@@ -12,6 +13,7 @@ import com.payflow.payment.service.IdempotencyService;
 import com.payflow.payment.service.PaymentHttpResult;
 import com.payflow.payment.service.PaymentQueryService;
 import com.payflow.payment.service.PaymentService;
+import com.payflow.payment.service.RefundService;
 import com.payflow.payment.service.TransferService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -40,15 +42,18 @@ public class PaymentController {
     private final PaymentService paymentService;
     private final TransferService transferService;
     private final PaymentQueryService paymentQueryService;
+    private final RefundService refundService;
 
     public PaymentController(
             PaymentService paymentService,
             TransferService transferService,
-            PaymentQueryService paymentQueryService
+            PaymentQueryService paymentQueryService,
+            RefundService refundService
     ) {
         this.paymentService = Objects.requireNonNull(paymentService, "paymentService must not be null");
         this.transferService = Objects.requireNonNull(transferService, "transferService must not be null");
         this.paymentQueryService = Objects.requireNonNull(paymentQueryService, "paymentQueryService must not be null");
+        this.refundService = Objects.requireNonNull(refundService, "refundService must not be null");
     }
 
     /**
@@ -110,6 +115,23 @@ public class PaymentController {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         Set<RoleName> currentRoles = SecurityUtils.getCurrentUserRoles();
         return ResponseEntity.ok(paymentQueryService.getPayment(paymentId, currentUserId, currentRoles));
+    }
+
+    /**
+     * Issues an idempotent full or partial refund for a settled payment.
+     */
+    @PostMapping("/api/v1/payments/{paymentId}/refunds")
+    @PreAuthorize("hasAnyRole('MERCHANT', 'ADMIN')")
+    public ResponseEntity<String> refundPayment(
+            @PathVariable UUID paymentId,
+            @RequestHeader(value = IdempotencyService.IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
+            @Valid @RequestBody RefundRequest request
+    ) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        Set<RoleName> currentRoles = SecurityUtils.getCurrentUserRoles();
+        PaymentHttpResult result = refundService.refund(
+                paymentId, currentUserId, currentRoles, idempotencyKey, request);
+        return toJsonResponse(result);
     }
 
     private static ResponseEntity<String> toJsonResponse(PaymentHttpResult result) {
