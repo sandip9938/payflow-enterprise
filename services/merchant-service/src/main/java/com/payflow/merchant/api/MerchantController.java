@@ -38,7 +38,7 @@ public class MerchantController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('USER', 'MERCHANT', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('USER', 'MERCHANT')")
     public ResponseEntity<MerchantResponse> onboard(@Valid @RequestBody OnboardMerchantRequest request) {
         UUID userId = SecurityUtils.getCurrentUserId();
         return ResponseEntity.status(HttpStatus.CREATED).body(merchantService.onboardMerchant(userId, request));

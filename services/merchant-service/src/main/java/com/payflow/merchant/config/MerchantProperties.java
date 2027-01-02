@@ -1,5 +1,6 @@
 package com.payflow.merchant.config;
 
+import com.payflow.merchant.domain.MerchantApiKey;
 import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -21,6 +22,9 @@ public record MerchantProperties(
         }
         if (apiKeyEnvironmentPrefix == null || apiKeyEnvironmentPrefix.isBlank()) {
             throw new IllegalArgumentException("payflow.merchant.api-key-environment-prefix must not be blank");
+        }
+        if (apiKeyEnvironmentPrefix.length() > MerchantApiKey.MAX_PREFIX_LENGTH - 8) {
+            throw new IllegalArgumentException("payflow.merchant.api-key-environment-prefix must not exceed 16 characters");
         }
     }
 }

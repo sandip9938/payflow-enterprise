@@ -86,6 +86,10 @@ public class Merchant extends BaseEntity {
         this.walletAccountId = Objects.requireNonNull(walletAccountId, "walletAccountId must not be null");
     }
 
+    public void markPending() {
+        this.status = MerchantStatus.PENDING;
+    }
+
     public void suspend() {
         this.status = MerchantStatus.SUSPENDED;
     }

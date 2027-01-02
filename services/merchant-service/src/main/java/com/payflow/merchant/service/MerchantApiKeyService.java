@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -38,6 +39,7 @@ public class MerchantApiKeyService {
 
     private static final int PREFIX_RANDOM_BYTES = 4;
     private static final int SECRET_RANDOM_BYTES = 16;
+    private static final Duration LAST_USED_UPDATE_INTERVAL = Duration.ofSeconds(60);
     private static final HexFormat HEX = HexFormat.of();
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Logger log = LoggerFactory.getLogger(MerchantApiKeyService.class);
@@ -160,8 +162,11 @@ public class MerchantApiKeyService {
             throw unauthorized("Merchant account is not active.");
         }
 
-        stored.markUsed(now);
-        apiKeyRepository.saveAndFlush(stored);
+        if (stored.getLastUsedAt() == null
+                || stored.getLastUsedAt().isBefore(now.minus(LAST_USED_UPDATE_INTERVAL))) {
+            stored.markUsed(now);
+            apiKeyRepository.saveAndFlush(stored);
+        }
 
         return new MerchantApiKeyPrincipal(
                 merchant.getId(), stored.getId(), merchant.getOwnerUserId(), stored.getKeyPrefix());

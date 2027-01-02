@@ -3,6 +3,8 @@ package com.payflow.merchant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -168,6 +170,27 @@ class MerchantOnboardingAndApiKeyIntegrationTest extends AbstractIntegrationTest
                 "SELECT last_used_at FROM merchant_api_keys WHERE id = ?", Timestamp.class, apiKeyId);
         assertThat(lastUsed).isNotNull();
 
+        // SR-004: second auth within 60s does not rewrite last_used_at
+        mockMvc.perform(get("/api/v1/merchants/me/api-context")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, plaintextKey))
+                .andExpect(status().isOk());
+        Timestamp lastUsedAfterImmediateRetry = jdbcTemplate.queryForObject(
+                "SELECT last_used_at FROM merchant_api_keys WHERE id = ?", Timestamp.class, apiKeyId);
+        assertThat(lastUsedAfterImmediateRetry).isEqualTo(lastUsed);
+
+        // Missing auth headers -> 401 UNAUTHORIZED; blank X-API-Key & wrong prefix -> 401 INVALID_API_KEY
+        mockMvc.perform(get("/api/v1/merchants/me/api-context"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        mockMvc.perform(get("/api/v1/merchants/me/api-context")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, "   "))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_API_KEY"));
+        mockMvc.perform(get("/api/v1/merchants/me/api-context")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, "pf_live_00000000_" + "a".repeat(32)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_API_KEY"));
+
         // Invalid API key -> 401 INVALID_API_KEY
         mockMvc.perform(get("/api/v1/merchants/me/api-context")
                         .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, "pf_test_00000000_" + "a".repeat(32)))
@@ -197,6 +220,83 @@ class MerchantOnboardingAndApiKeyIntegrationTest extends AbstractIntegrationTest
                         .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, plaintextKey))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_API_KEY"));
+    }
+
+    @Test
+    void rejectsExpiredKeySuspendedMerchantAdminAuditorOnboardingAndResumesPendingMerchant() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID auditorId = UUID.randomUUID();
+        for (RoleName role : Set.of(RoleName.ROLE_ADMIN, RoleName.ROLE_AUDITOR)) {
+            mockMvc.perform(post("/api/v1/merchants")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(
+                                    role == RoleName.ROLE_ADMIN ? adminId : auditorId, Set.of(role)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessName":"Ops Co","businessCategory":"OPS","defaultCurrency":"INR"}
+                                    """))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+        }
+
+        // Simulate partial onboarding failure on grantMerchantRole -> PENDING row persisted and resumed on retry
+        UUID ownerId = UUID.randomUUID();
+        UUID walletId = UUID.randomUUID();
+        String userToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER));
+        String merchantToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER, RoleName.ROLE_MERCHANT));
+
+        when(walletClient.provisionMerchantWallet(org.mockito.ArgumentMatchers.any(UUID.class), eq(ownerId), eq("INR")))
+                .thenReturn(walletId);
+        doThrow(new com.payflow.common.exception.PayFlowException(
+                org.springframework.http.HttpStatus.BAD_GATEWAY, "IDENTITY_DOWN", "Downstream Error", "502") {
+        }).doNothing().when(identityRoleClient).grantMerchantRole(ownerId);
+
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"businessName":"Resume Cafe","businessCategory":"FOOD","defaultCurrency":"INR"}
+                                """))
+                .andExpect(status().isBadGateway());
+
+        UUID pendingId = jdbcTemplate.queryForObject(
+                "SELECT id FROM merchants WHERE owner_user_id = ? AND status = 'PENDING'", UUID.class, ownerId);
+
+        doNothing().when(identityRoleClient).grantMerchantRole(ownerId);
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"businessName":"Resume Cafe","businessCategory":"FOOD","defaultCurrency":"INR"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(pendingId.toString()))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        // Issue key, expire it in DB -> 401 INVALID_API_KEY
+        MvcResult issued = mockMvc.perform(post("/api/v1/merchants/me/api-keys")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"label\":\"Expiring key\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode json = objectMapper.readTree(issued.getResponse().getContentAsString());
+        UUID keyId = UUID.fromString(json.get("id").asText());
+        String keySecret = json.get("apiKey").asText();
+
+        jdbcTemplate.update("UPDATE merchant_api_keys SET expires_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(60)), keyId);
+        mockMvc.perform(get("/api/v1/merchants/me/api-context")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, keySecret))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_API_KEY"));
+
+        // Un-expire key, suspend merchant -> 401 INVALID_API_KEY
+        jdbcTemplate.update("UPDATE merchant_api_keys SET expires_at = NULL WHERE id = ?", keyId);
+        jdbcTemplate.update("UPDATE merchants SET status = 'SUSPENDED' WHERE id = ?", pendingId);
+        mockMvc.perform(get("/api/v1/merchants/me/api-context")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, keySecret))
+                .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_API_KEY"));
     }
 
