@@ -1,99 +1,81 @@
 # FinTech – PayFlow Enterprise
 
-> **Status:** Complete **6-Service Microservices Platform** scaffolded (`payflow-common`, `api-gateway`, `identity-kyc-service` with Issues #1–#7, plus ready skeletons for `wallet-ledger-service`, `payment-service`, `merchant-service`, `notification-webhook-service`)
-> **Architecture:** Multi-Module Maven Microservices · Database-per-Service · Double-Entry Ledger · Transactional Outbox
-> **Stack:** Java 21 · Spring Boot 3.4 · Spring Cloud Gateway 2024.0 · Spring Security 6 · Spring Data JPA · PostgreSQL 16 · Flyway · Maven · Docker · Angular 18+ (Milestone 7, after backend)
+> **Status:** Backend **v1.0.0** feature-complete (Milestones 1–6, Issues #1–#27)
+> **Architecture:** Multi-Module Maven Microservices · Database-per-Service · Immutable Double-Entry Ledger · Transactional Outbox
+> **Stack:** Java 21 · Spring Boot 3.4 · Spring Cloud Gateway 2024.0 · Spring Security 6 · Spring Data JPA · SpringDoc OpenAPI 3 · PostgreSQL 16 · Flyway · Maven · Docker · Testcontainers
 
 ---
 
 ## Overview
 
-**PayFlow Enterprise** is an industry-grade **Digital Wallet, Double-Entry Ledger, and Merchant Payment Orchestration Platform** built solo, issue-by-issue, using real FinTech engineering practices:
+**PayFlow Enterprise** is a backend **Digital Wallet, Double-Entry Ledger, and Merchant Payment Orchestration Platform** built issue-by-issue using FinTech engineering practices:
 
-- **Immutable Double-Entry Ledger** (`DEBIT` / `CREDIT` journals balancing to zero, `NUMERIC(19, 4)` + `BigDecimal`)
-- **Idempotent Money-Moving APIs** (`Idempotency-Key` with SHA-256 request hash verification)
-- **Concurrency & Deadlock Safety** (deterministic ascending `account_id` `PESSIMISTIC_WRITE` row locking)
-- **Payment State Machine** (`INITIATED → PENDING → PROCESSING → SUCCEEDED / FAILED / PARTIALLY_REFUNDED / REFUNDED / REVERSED`)
-- **Reliable Webhooks via Transactional Outbox** (HMAC-SHA256 signatures, exponential backoff, `FOR UPDATE SKIP LOCKED`)
-- **Role-Based Access Control** (`ROLE_USER`, `ROLE_MERCHANT`, `ROLE_ADMIN`, `ROLE_AUDITOR`) with short-lived JWT + rotating hashed refresh tokens
-- **Compliance & Operations** (KYC tiers, velocity/risk alerts, immutable audit logs, daily ledger reconciliation)
-
-*(Note: Features listed above represent the planned roadmap. Check closed issues and merged PRs for currently implemented & verified functionality.)*
+- **Identity, Auth & KYC (`identity-kyc-service`):** BCrypt(12) password hashing, short-lived HS256 JWT access tokens (15 min), rotating SHA-256 hashed refresh tokens, RBAC (`ROLE_USER`, `ROLE_MERCHANT`, `ROLE_ADMIN`, `ROLE_AUDITOR`), KYC submission/tier limits (`TIER_0`–`TIER_2`, storing document type + last 4 chars only).
+- **Accounts & Immutable Double-Entry Ledger (`wallet-ledger-service`):** Personal, merchant, and system wallets (`SYSTEM_CLEARING`, `SYSTEM_FEE_REVENUE`, `SYSTEM_SETTLEMENT`), `@Immutable` append-only `journal_transactions` and `ledger_entries` (`NUMERIC(19, 4)` + `BigDecimal`), deterministic ascending UUID `PESSIMISTIC_WRITE` row locking, microsecond-ordered statements, and scheduled/on-demand reconciliation.
+- **Payments, Idempotency, Risk & Audit (`payment-service`):** PostgreSQL-backed `idempotency_keys` (canonical SHA-256 payload hashing, replay/reuse/expired guards), strict payment state machine, deposits, P2P transfers with fee routing, merchant checkout orchestration, full/partial refunds via compensating journals, rolling 24h KYC spend caps & burst velocity alerts, and centralized immutable `audit_logs` with recursive secret masking.
+- **Merchants, API Keys, Settlements & Webhooks (`merchant-service`):** Merchant onboarding, SHA-256 hashed S2S `X-API-Key` auth (prefix lookup + constant-time verify + throttled `last_used_at`), basis-point checkout fees, idempotent settlement payouts with reversal guards, SSRF-protected webhook registration, and lease-safe HMAC-SHA256 `OutboxDispatcher` with exponential backoff & dead-lettering.
 
 ---
 
 ## Microservices Structure
 
-| Module | Type | Port | Database | Responsibility | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `libs/payflow-common` | Shared Library JAR | — | — | `BaseEntity`, `ClockConfig`, `CorrelationIdFilter`, `GlobalExceptionHandler` (RFC 7807), `PayFlowException*`, `PagedResponse`, `MoneyUtils` | Implemented |
-| `services/api-gateway` | Spring Cloud Gateway | `8080` | — | Edge routing, `X-Correlation-Id` propagation/sanitization, Actuator probes | Implemented |
-| `services/identity-kyc-service` | Microservice | `8081` | `payflow_identity` | Identity, BCrypt(12), JWT + rotating refresh tokens, RBAC, KYC (upcoming) | Auth Implemented (Issues #5–#7) |
-| `services/wallet-ledger-service` | Microservice | `8082` | `payflow_ledger` | Accounts, double-entry `journal_transactions` & `ledger_entries` (ACID core) | Scaffolded (ready for M3 issues) |
-| `services/payment-service` | Microservice | `8083` | `payflow_payment` | Payments, idempotency, state machine, risk, audit, outbox | Scaffolded (ready for M4/M6 issues) |
-| `services/merchant-service` | Microservice | `8084` | `payflow_merchant` | Merchants, hashed API keys, S2S payments, settlements | Scaffolded (ready for M5 issues) |
-| `services/notification-webhook-service` | Microservice | `8085` | `payflow_webhook` | Async HMAC-SHA256 webhook delivery with retries & DLQ | Scaffolded (ready for M5 issues) |
+| Module | Port | Database | Swagger UI | Responsibility | Status |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `libs/payflow-common` | — | — | — | `BaseEntity`, `ClockConfig`, `CorrelationIdFilter`, `GlobalExceptionHandler` (RFC 7807), `PagedResponse`, `MoneyUtils`, `HashUtils`, `AuditMetadataMasker`, `OpenApiConfig` | Implemented |
+| `services/api-gateway` | `8080` | — | — | Spring Cloud Gateway edge routing, `X-Correlation-Id` sanitization/propagation, Actuator probes | Implemented |
+| `services/identity-kyc-service` | `8081` | `payflow_identity` | `http://localhost:8081/swagger-ui.html` | Auth, BCrypt(12), JWT, refresh tokens, RBAC, KYC workflow & limits | Implemented |
+| `services/wallet-ledger-service` | `8082` | `payflow_ledger` | `http://localhost:8082/swagger-ui.html` | Accounts, double-entry ledger, statements, scheduled & on-demand reconciliation | Implemented |
+| `services/payment-service` | `8083` | `payflow_payment` | `http://localhost:8083/swagger-ui.html` | Deposits, transfers, refunds, idempotency, risk alerts, central audit logs, outbox relay | Implemented |
+| `services/merchant-service` | `8084` | `payflow_merchant` | `http://localhost:8084/swagger-ui.html` | Merchants, hashed API keys, S2S payments, settlements, webhooks, HMAC outbox dispatcher | Implemented |
+| `services/notification-webhook-service` | `8085` | `payflow_webhook` | — | Service skeleton ready for future extraction of async webhook dispatch | Scaffolded |
 
 ---
 
 ## Documentation
 
-- [Architecture & Engineering Blueprint](docs/architecture.md) — Business analysis, ADRs, Mermaid diagrams, 18-table PostgreSQL schema, API catalog, security & logging strategy
-- [Development Roadmap & GitHub Backlog](docs/roadmap.md) — 7 Milestones, strict 16-step Git workflow, labels, and all 35 issues
+- [Architecture & Engineering Blueprint](docs/architecture.md) — Business analysis, ADRs, Mermaid diagrams, PostgreSQL schema, API catalog
+- [Development Roadmap & GitHub Backlog](docs/roadmap.md) — Milestones, Git workflow, labels, and issues
+- [REST API Examples (`docs/api-examples.http`)](docs/api-examples.http) — Executable HTTP requests for all implemented flows
+- [System Design & Interview Guide (`docs/interview-guide.md`)](docs/interview-guide.md) — Deep dives, concurrency/idempotency proofs, and trade-offs
 
 ---
 
-## Branching Strategy
-
-- `main` — Production-ready releases only
-- `develop` — Integration branch (PR-only, no direct pushes)
-- `feature/issue-XX-short-name` — Individual feature branches
-- `fix/issue-XX-short-name` — Individual bug-fix branches
-
----
-
-## Getting Started
+## Quick Start (Full Stack via Docker Compose)
 
 ### Prerequisites
+- **Docker & Docker Compose**
+- **Java 21 LTS** (only needed to run Maven locally; Docker builds use Temurin JDK 21)
 
-- **Java 21 LTS** (`JAVA_HOME` configured)
-- **Docker & Docker Compose** (required to run `./mvnw clean verify` / `.\mvnw.cmd clean verify` via Testcontainers PostgreSQL 16, as well as local PostgreSQL 16)
-- Maven is **not** required globally — use the included Maven Wrapper (`./mvnw` or `.\mvnw.cmd`).
-
-### 1. Start Local Stack with Docker Compose
+### 1. Start All Services & PostgreSQL 16
 
 ```bash
 docker compose up -d --build
 docker compose ps
 ```
 
-Default local services:
-- `postgres` (PostgreSQL 16 on `127.0.0.1:5432`, auto-creates isolated DBs: `payflow_identity`, `payflow_ledger`, `payflow_payment`, `payflow_merchant`, `payflow_webhook`)
-- `identity-kyc-service` (`127.0.0.1:8081`)
-- `wallet-ledger-service` (`127.0.0.1:8082`)
-- `payment-service` (`127.0.0.1:8083`)
-- `merchant-service` (`127.0.0.1:8084`)
-- `notification-webhook-service` (`127.0.0.1:8085`)
-- `api-gateway` (`127.0.0.1:8080` — single entry point)
+`api-gateway` waits until all downstream services report healthy (`condition: service_healthy`). PostgreSQL 16 auto-initializes the 5 isolated databases (`payflow_identity`, `payflow_ledger`, `payflow_payment`, `payflow_merchant`, `payflow_webhook`) via `docker/postgres/init-databases.sql`.
 
-Default local credentials (override via environment variables as needed):
+### 2. Run the End-to-End Smoke Script
 
-| Variable | Default |
-| :--- | :--- |
-| `POSTGRES_DB` | `payflow_identity` |
-| `POSTGRES_USER` | `payflow` |
-| `POSTGRES_PASSWORD` | `payflow_dev_secret` *(local dev only)* |
-| `POSTGRES_PORT` | `5432` |
-
-To stop services (keeping persisted data):
-
-```bash
-docker compose down
+```powershell
+# Windows PowerShell
+.\scripts\smoke-test.ps1
 ```
 
-> **Note (Existing Local Volumes):** PostgreSQL runs `docker/postgres/init-databases.sql` only when initializing an empty data directory. If you already had a `payflow_postgres_data` volume from before the microservices restructure, recreate it (`docker compose down -v` — deletes local dev data) or create the 4 additional databases (`payflow_ledger`, `payflow_payment`, `payflow_merchant`, `payflow_webhook`) manually.
+Checks Actuator health probes (`:8080`–`:8084`), OpenAPI `/v3/api-docs` (`:8081`–`:8084`), user registration/login, authenticated account read, and `401` enforcement on `/api/v1/admin/reconciliation/run`.
 
-### 2. Build & Verify (All Modules)
+### 3. Open Swagger UI (Authenticated Requests)
+
+- `http://localhost:8081/swagger-ui.html` (`identity-kyc-service`)
+- `http://localhost:8082/swagger-ui.html` (`wallet-ledger-service`)
+- `http://localhost:8083/swagger-ui.html` (`payment-service`)
+- `http://localhost:8084/swagger-ui.html` (`merchant-service`)
+
+Click **Authorize** and supply either:
+- **`bearerAuth`:** JWT access token from `POST /api/v1/auth/login`
+- **`apiKeyAuth`:** Merchant `X-API-Key` (`pf_test_...`) from `POST /api/v1/merchants/me/api-keys`
+
+### 4. Build & Verify Locally (Maven + Testcontainers)
 
 ```bash
 # macOS / Linux / Git Bash
@@ -103,56 +85,43 @@ docker compose down
 .\mvnw.cmd clean verify
 ```
 
-### 3. Run Individual Services Locally
-
-Start `identity-db` first (`docker compose up -d identity-db`), then run each service:
+### 5. Stop Services
 
 ```bash
-# Identity & KYC service (port 8081)
-./mvnw -pl services/identity-kyc-service spring-boot:run
-
-# API Gateway (port 8080)
-./mvnw -pl services/api-gateway spring-boot:run
-
-# Windows PowerShell
-.\mvnw.cmd -pl services/identity-kyc-service spring-boot:run
-.\mvnw.cmd -pl services/api-gateway spring-boot:run
+docker compose down
 ```
 
-### 4. Verify Health Endpoints
-
-```bash
-# API Gateway health
-curl http://localhost:8080/actuator/health
-
-# Identity & KYC service health
-curl http://localhost:8081/actuator/health
-```
-
-- Default `dev` profile (`show-details: always`, `probes.enabled: true`) returns `status: "UP"` along with `groups` (`liveness`, `readiness`) and `components`.
-- `prod` profile (`show-details: never`) returns `{"status":"UP","groups":["liveness","readiness"]}`.
-
-### 5. Build Service Docker Images
-
-Each service has its own multi-stage non-root `Dockerfile` (`payflow` UID/GID `10001:10001`):
-
-```bash
-docker build -f services/api-gateway/Dockerfile -t payflow-api-gateway:local .
-docker build -f services/identity-kyc-service/Dockerfile -t payflow-identity-kyc-service:local .
-```
-
-Verify runtime users are non-root:
-
-```bash
-docker run --rm --entrypoint id payflow-api-gateway:local
-docker run --rm --entrypoint id payflow-identity-kyc-service:local
-```
+*(Note: `docker compose down -v` resets local volumes if recreating the initial databases from scratch.)*
 
 ---
 
-## CI Pipeline
+## Verified Release Checklist (`v1.0.0`)
 
-`.github/workflows/ci.yml` runs automatically on pushes and pull requests targeting `develop` and `main`:
+- [x] Identity, JWT/refresh rotation, RBAC, and KYC tier limits (`#5`–`#9`)
+- [x] Accounts, immutable double-entry ledger, row locking, and paginated statements (`#10`–`#13`)
+- [x] Payments schema, PostgreSQL idempotency, deposits, P2P transfers, and concurrency ITs (`#14`–`#18`)
+- [x] Merchants, hashed API keys, S2S basis-point checkout, refunds, and settlements (`#19`–`#22`)
+- [x] Transactional Outbox, payment→merchant relay, HMAC-SHA256 webhooks, lease timeout, and SSRF guard (`#23`)
+- [x] KYC rolling 24h daily caps, burst velocity alerts, and Admin/Auditor resolution API (`#24`)
+- [x] Centralized immutable `audit_logs`, recursive secret masking, and read-only query API (`#25`)
+- [x] Ledger reconciliation engine (`CURRENCY_IMBALANCE`, `JOURNAL_IMBALANCE`, `ACCOUNT_BALANCE_DRIFT`) & daily job (`#26`)
+- [x] Shared SpringDoc OpenAPI 3 config (`bearerAuth` + `apiKeyAuth`), Docker Compose healthcheck ordering, smoke script, HTTP examples, and interview guide (`#27`)
 
-1. **Build & Verify (`JDK 21`)** — Runs `./mvnw -B verify` across all Maven modules (`payflow-common`, `api-gateway`, `identity-kyc-service`), uploading Surefire/Failsafe reports on failure.
-2. **Docker Image Build & Non-Root Check** — Matrix builds all 6 service Dockerfiles (`api-gateway`, `identity-kyc-service`, `wallet-ledger-service`, `payment-service`, `merchant-service`, `notification-webhook-service`), confirming runtime UID `!= 0`.
+---
+
+## Resume Bullets (Verified Implemented Features Only)
+
+- Architected **PayFlow Enterprise**, a 6-service Java 21 / Spring Boot 3.4 / PostgreSQL 16 FinTech backend (API Gateway, Identity/KYC, Wallet/Ledger, Payment, Merchant, Notification scaffold) with Flyway database-per-service migrations, non-root multi-stage Docker images, and GitHub Actions CI.
+- Engineered an **immutable double-entry ledger** (`NUMERIC(19, 4)` / `BigDecimal`, append-only repositories, microsecond intra-journal ordering) using deterministic ascending UUID `SELECT ... FOR UPDATE` row locking to prevent double-spends and AB/BA deadlocks, verified by multi-threaded Testcontainers concurrency tests.
+- Implemented **PostgreSQL-backed API idempotency** (canonical SHA-256 request hashing, replay/reuse/expired conflict guards) across deposits, P2P fee-split transfers, merchant checkout, full/partial refunds via compensating journals, and settlement payouts with reversal-pending race protection.
+- Built a **Transactional Outbox** (`Propagation.MANDATORY`, `FOR UPDATE SKIP LOCKED`, processing lease timeout) relaying payment events across services and dispatching **HMAC-SHA256 signed webhooks** with exponential backoff retries, dead-lettering (`FAILED_PERMANENT`), delivery audit logs, and SSRF guards blocking private/loopback/link-local hosts in production.
+- Delivered **compliance & security controls**: HS256 JWT + rotating SHA-256 refresh tokens, BCrypt(12), hashed `X-API-Key` auth, rolling 24h KYC daily spend caps & burst velocity alerts, centralized read-only `audit_logs` with recursive secret masking (`AuditMetadataMasker`), and a scheduled/on-demand double-entry **ledger reconciliation engine**.
+
+---
+
+## Branching & CI
+
+- `main` — Production releases only
+- `develop` — Integration branch (PR-only)
+- `feature/issue-XX-short-name` — Feature branches
+- `.github/workflows/ci.yml` runs Maven `verify` (JDK 21 + Testcontainers PostgreSQL 16) and matrix Docker builds verifying non-root runtime UID `!= 0` for all 6 service Dockerfiles.

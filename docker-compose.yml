@@ -141,15 +141,15 @@ services:
     restart: unless-stopped
     depends_on:
       identity-kyc-service:
-        condition: service_started
+        condition: service_healthy
       wallet-ledger-service:
-        condition: service_started
+        condition: service_healthy
       payment-service:
-        condition: service_started
+        condition: service_healthy
       merchant-service:
-        condition: service_started
+        condition: service_healthy
       notification-webhook-service:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
     environment:
