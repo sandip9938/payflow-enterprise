@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -56,6 +57,7 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final RefreshTokenService refreshTokenService;
     private final TransactionOperations transactionOperations;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AuthService(
             UserRepository userRepository,
@@ -64,7 +66,8 @@ public class AuthService {
             JwtTokenService jwtTokenService,
             JwtProperties jwtProperties,
             RefreshTokenService refreshTokenService,
-            TransactionOperations transactionOperations
+            TransactionOperations transactionOperations,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.userRepository = Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.roleRepository = Objects.requireNonNull(roleRepository, "roleRepository must not be null");
@@ -73,6 +76,7 @@ public class AuthService {
         this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties must not be null");
         this.refreshTokenService = Objects.requireNonNull(refreshTokenService, "refreshTokenService must not be null");
         this.transactionOperations = Objects.requireNonNull(transactionOperations, "transactionOperations must not be null");
+        this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher must not be null");
     }
 
     /**
@@ -113,6 +117,7 @@ public class AuthService {
 
             IssuedRefreshToken refreshToken = refreshTokenService.issueNewFamily(saved);
             String accessToken = generateAccessToken(saved);
+            eventPublisher.publishEvent(new UserRegisteredEvent(saved.getId()));
 
             log.info("Registered new user [userId={}]", saved.getId());
             return toAuthResponse(saved, accessToken, refreshToken);

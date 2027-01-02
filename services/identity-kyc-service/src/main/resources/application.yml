@@ -59,3 +59,9 @@ payflow:
         max-single-transaction: ${KYC_TIER2_MAX_TX:200000.00}
         max-daily-transfer: ${KYC_TIER2_MAX_DAILY:1000000.00}
         max-single-deposit: ${KYC_TIER2_MAX_DEPOSIT:500000.00}
+  wallet-ledger:
+    provisioning-enabled: ${WALLET_PROVISIONING_ENABLED:true}
+    base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
+    default-currency: ${DEFAULT_CURRENCY:INR}
+    connect-timeout: ${WALLET_LEDGER_CONNECT_TIMEOUT:PT2S}
+    read-timeout: ${WALLET_LEDGER_READ_TIMEOUT:PT5S}

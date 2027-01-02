@@ -1,0 +1,15 @@
+management:
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: WARN
+    com.payflow: INFO
+    org.flywaydb: INFO
+
+payflow:
+  internal:
+    # Test-only internal service token; never used outside automated tests.
+    service-token: ${INTERNAL_SERVICE_TOKEN:payflow-test-only-internal-service-token}

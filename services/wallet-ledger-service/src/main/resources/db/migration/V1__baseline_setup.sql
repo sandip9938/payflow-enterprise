@@ -1,0 +1,5 @@
+-- PayFlow Enterprise Wallet & Ledger baseline migration
+-- Establishes Flyway schema versioning and required PostgreSQL extensions.
+-- Domain tables are introduced in subsequent versioned migrations (V4+).
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
