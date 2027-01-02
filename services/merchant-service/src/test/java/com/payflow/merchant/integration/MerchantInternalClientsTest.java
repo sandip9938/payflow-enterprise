@@ -25,7 +25,8 @@ class MerchantInternalClientsTest {
     private static final String TOKEN = "test-internal-token";
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final InternalClientProperties props = new InternalClientProperties(
-            "http://wallet-ledger/", "http://identity/", TOKEN, Duration.ofSeconds(2), Duration.ofSeconds(5));
+            "http://wallet-ledger/", "http://identity/", "http://payment/",
+            TOKEN, Duration.ofSeconds(2), Duration.ofSeconds(5));
 
     @Test
     void walletClientProvisionsMerchantWalletAndTranslatesErrors() {
@@ -88,6 +89,47 @@ class MerchantInternalClientsTest {
                 .isInstanceOf(ResourceNotFoundException.class)
                 .extracting("errorCode")
                 .isEqualTo("USER_NOT_FOUND");
+
+        server.verify();
+    }
+
+    @Test
+    void paymentClientCollectsPaymentAndTranslates401To502() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://payment/");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpPaymentOrchestrationClient client = new HttpPaymentOrchestrationClient(builder.build(), props, objectMapper);
+
+        PaymentOrchestrationClient.MerchantPaymentPayload payload =
+                new PaymentOrchestrationClient.MerchantPaymentPayload(
+                        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 150,
+                        UUID.randomUUID(), new java.math.BigDecimal("1000.00"), "INR", "Order #1");
+
+        server.expect(requestTo("http://payment/internal/v1/merchant-payments"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andExpect(header("Idempotency-Key", "idem-mrc-1"))
+                .andRespond(withStatus(HttpStatus.CREATED)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"SUCCEEDED\",\"feeAmount\":15.0000}"));
+
+        var result = client.collectMerchantPayment("idem-mrc-1", payload);
+        assertThat(result.status()).isEqualTo(201);
+        assertThat(result.body()).contains("\"feeAmount\":15.0000");
+        server.verify();
+        server.reset();
+
+        server.expect(requestTo("http://payment/internal/v1/merchant-payments"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andExpect(header("Idempotency-Key", "idem-mrc-2"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"errorCode\":\"INTERNAL_UNAUTHORIZED\",\"detail\":\"secret mismatch\"}"));
+
+        assertThatThrownBy(() -> client.collectMerchantPayment("idem-mrc-2", payload))
+                .isInstanceOf(PayFlowException.class)
+                .extracting("status", "errorCode")
+                .containsExactly(HttpStatus.BAD_GATEWAY, "DOWNSTREAM_AUTH_ERROR");
 
         server.verify();
     }

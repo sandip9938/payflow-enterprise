@@ -111,6 +111,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
       WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
       IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      PAYMENT_SERVICE_URL: http://payment-service:8083
       # Local development default only; override via INTERNAL_SERVICE_TOKEN outside local dev.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-payflow-dev-only-internal-service-token}
 
