@@ -44,6 +44,9 @@ payflow:
       issuer: ${JWT_ISSUER:payflow-enterprise}
   idempotency:
     ttl: ${IDEMPOTENCY_KEY_TTL:PT24H}
+  fees:
+    p2p-percent: ${FEE_P2P_PERCENT:0.00}
+    p2p-flat-fee: ${FEE_P2P_FLAT_FEE:0.00}
   clients:
     wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
     identity-base-url: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}

@@ -1,9 +1,11 @@
 package com.payflow.payment.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -41,6 +43,24 @@ public class HttpWalletLedgerClient implements WalletLedgerClient {
                     throw InternalClientSupport.translateProblem(resp, objectMapper, "LEDGER_SERVICE_ERROR");
                 })
                 .body(AccountSnapshot.class);
+    }
+
+    @Override
+    public List<AccountSnapshot> getAccountsByOwner(UUID ownerUserId) {
+        Objects.requireNonNull(ownerUserId, "ownerUserId must not be null");
+        var spec = InternalClientSupport.applyHeaders(
+                restClient.get().uri(uriBuilder -> uriBuilder
+                        .path("internal/v1/accounts")
+                        .queryParam("ownerUserId", ownerUserId)
+                        .build()),
+                properties.internalServiceToken());
+        List<AccountSnapshot> accounts = spec.retrieve()
+                .onStatus(HttpStatusCode::isError, (req, resp) -> {
+                    throw InternalClientSupport.translateProblem(resp, objectMapper, "LEDGER_SERVICE_ERROR");
+                })
+                .body(new ParameterizedTypeReference<>() {
+                });
+        return accounts != null ? accounts : List.of();
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.payflow.account.domain.AccountType;
 import com.payflow.account.service.AccountProvisioningResult;
 import com.payflow.account.service.AccountService;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -52,6 +53,16 @@ public class InternalAccountController {
     @GetMapping("/{accountId}")
     public ResponseEntity<AccountSummaryResponse> getAccountById(@PathVariable UUID accountId) {
         return ResponseEntity.ok(AccountSummaryResponse.from(accountService.getAccountById(accountId)));
+    }
+
+    /**
+     * Lists all accounts owned by the given user for internal authorization and history queries.
+     */
+    @GetMapping
+    public ResponseEntity<List<AccountSummaryResponse>> listAccountsByOwner(@RequestParam UUID ownerUserId) {
+        return ResponseEntity.ok(accountService.listAccountsForUser(ownerUserId).stream()
+                .map(AccountSummaryResponse::from)
+                .toList());
     }
 
     /**

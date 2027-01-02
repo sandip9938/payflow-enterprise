@@ -3,6 +3,7 @@ package com.payflow.account.api;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -22,6 +23,7 @@ import com.payflow.account.service.InternalServiceTokenVerifier;
 import com.payflow.common.exception.GlobalExceptionHandler;
 import com.payflow.common.web.CorrelationIdFilter;
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -184,5 +186,27 @@ class InternalAccountControllerWebMvcTest {
                         .content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void listsAccountsByOwnerWhenAuthenticated() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        Account account = Account.createPersonal("PFW-P-0123456789ABCDEF", ownerId, "INR");
+        ReflectionTestUtils.setField(account, "id", accountId);
+        ReflectionTestUtils.setField(account, "version", 0L);
+
+        when(accountService.listAccountsForUser(ownerId)).thenReturn(List.of(account));
+
+        mockMvc.perform(get("/internal/v1/accounts")
+                        .param("ownerUserId", ownerId.toString()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/internal/v1/accounts")
+                        .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, TEST_TOKEN)
+                        .param("ownerUserId", ownerId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(accountId.toString()))
+                .andExpect(jsonPath("$[0].ownerUserId").value(ownerId.toString()));
     }
 }

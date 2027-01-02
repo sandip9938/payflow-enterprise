@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -17,7 +18,9 @@ import com.payflow.payment.security.ProblemDetailAuthenticationEntryPoint;
 import com.payflow.payment.security.RoleName;
 import com.payflow.payment.service.IdempotencyService;
 import com.payflow.payment.service.PaymentHttpResult;
+import com.payflow.payment.service.PaymentQueryService;
 import com.payflow.payment.service.PaymentService;
+import com.payflow.payment.service.TransferService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.time.Clock;
@@ -68,6 +71,12 @@ class PaymentControllerWebMvcTest {
     @MockitoBean
     private PaymentService paymentService;
 
+    @MockitoBean
+    private TransferService transferService;
+
+    @MockitoBean
+    private PaymentQueryService paymentQueryService;
+
     @Test
     void enforcesAuthRbacAndAmountScaleValidation() throws Exception {
         UUID walletId = UUID.randomUUID();
@@ -114,6 +123,80 @@ class PaymentControllerWebMvcTest {
                         .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "idem-key-1234")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
+    }
+
+    @Test
+    void enforcesAuthRbacAndValidationOnTransferAndHistoryEndpoints() throws Exception {
+        UUID src = UUID.randomUUID();
+        UUID dst = UUID.randomUUID();
+        String transferBody = """
+                {"sourceAccountId":"%s","destinationAccountId":"%s","amount":50.00,"currency":"INR"}
+                """.formatted(src, dst);
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(transferBody))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_AUDITOR)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(transferBody))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_ADMIN)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(transferBody))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceAccountId\":\"" + src + "\",\"destinationAccountId\":\"" + dst
+                                + "\",\"amount\":10.123,\"currency\":\"INR\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(transferService);
+
+        mockMvc.perform(get("/api/v1/payments"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .param("size", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(paymentQueryService);
+
+        mockMvc.perform(get("/api/v1/payments/" + UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+
+        UUID merchantId = UUID.randomUUID();
+        when(transferService.transfer(eq(merchantId), eq(Set.of(RoleName.ROLE_MERCHANT)), eq("trf-key-1234"), any()))
+                .thenReturn(new PaymentHttpResult(201, "{\"status\":\"SUCCEEDED\"}"));
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(merchantId, Set.of(RoleName.ROLE_MERCHANT)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(transferBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"));
     }
