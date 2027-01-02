@@ -21,10 +21,13 @@ import com.payflow.merchant.integration.MerchantWalletClient.JournalPostingPaylo
 import com.payflow.merchant.integration.MerchantWalletClient.JournalPostingResponse;
 import com.payflow.merchant.repository.MerchantRepository;
 import com.payflow.merchant.repository.SettlementPayoutRepository;
+import com.payflow.outbox.service.OutboxService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -57,6 +60,7 @@ public class SettlementService {
     private final MerchantRepository merchantRepository;
     private final SettlementPayoutRepository settlementRepository;
     private final MerchantWalletClient walletClient;
+    private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate readTemplate;
@@ -65,12 +69,14 @@ public class SettlementService {
             MerchantRepository merchantRepository,
             SettlementPayoutRepository settlementRepository,
             MerchantWalletClient walletClient,
+            OutboxService outboxService,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
     ) {
         this.merchantRepository = Objects.requireNonNull(merchantRepository, "merchantRepository must not be null");
         this.settlementRepository = Objects.requireNonNull(settlementRepository, "settlementRepository must not be null");
         this.walletClient = Objects.requireNonNull(walletClient, "walletClient must not be null");
+        this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         Objects.requireNonNull(transactionManager, "transactionManager must not be null");
 
@@ -176,7 +182,10 @@ public class SettlementService {
                         merchant.getId(), wallet.id(), ledgerAmount, currency, normalizedBankRef);
                 payout.attachJournalId(journal.journalId());
                 payout.attachIdempotencyMetadata(referenceCode, requestHash);
-                return settlementRepository.saveAndFlush(payout);
+                SettlementPayout persisted = settlementRepository.saveAndFlush(payout);
+                outboxService.enqueue("SETTLEMENT", persisted.getId(), "SETTLEMENT_REQUESTED",
+                        settlementEventPayload(persisted));
+                return persisted;
             }));
 
             log.info("Settlement payout requested [settlementId={}, merchantId={}, journalId={}, currency={}]",
@@ -256,7 +265,10 @@ public class SettlementService {
                 }
                 payout.markPaid(adminUserId, effectiveRef);
             }
-            return settlementRepository.saveAndFlush(payout);
+            SettlementPayout persisted = settlementRepository.saveAndFlush(payout);
+            String eventType = decision == SettlementStatus.APPROVED ? "SETTLEMENT_APPROVED" : "SETTLEMENT_PAID";
+            outboxService.enqueue("SETTLEMENT", persisted.getId(), eventType, settlementEventPayload(persisted));
+            return persisted;
         }));
 
         log.info("Settlement payout updated [settlementId={}, adminUserId={}, status={}]",
@@ -326,7 +338,10 @@ public class SettlementService {
         SettlementPayout rejected = Objects.requireNonNull(transactionTemplate.execute(status -> {
             SettlementPayout payout = settlementRepository.findByIdForUpdate(settlementId).orElseThrow();
             payout.reject(adminUserId);
-            return settlementRepository.saveAndFlush(payout);
+            SettlementPayout persisted = settlementRepository.saveAndFlush(payout);
+            outboxService.enqueue("SETTLEMENT", persisted.getId(), "SETTLEMENT_REJECTED",
+                    settlementEventPayload(persisted));
+            return persisted;
         }));
 
         log.info("Settlement payout rejected and reversed [settlementId={}, adminUserId={}, originalJournalId={}]",
@@ -395,6 +410,21 @@ public class SettlementService {
             throw new BusinessRuleException("INVALID_AMOUNT", "Settlement amount must be greater than zero.");
         }
         return amount.setScale(MAX_SCALE, RoundingMode.UNNECESSARY);
+    }
+
+    private static Map<String, Object> settlementEventPayload(SettlementPayout payout) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("settlementId", payout.getId());
+        payload.put("merchantId", payout.getMerchantId());
+        payload.put("sourceAccountId", payout.getSourceAccountId());
+        payload.put("journalId", payout.getPaymentId());
+        payload.put("amount", payout.getAmount());
+        payload.put("currency", payout.getCurrency());
+        payload.put("status", payout.getStatus().name());
+        if (payout.getBankReference() != null) {
+            payload.put("bankReference", payout.getBankReference());
+        }
+        return payload;
     }
 
     private record ReversalTarget(

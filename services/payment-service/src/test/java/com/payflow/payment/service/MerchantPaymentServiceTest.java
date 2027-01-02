@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.PayFlowException;
+import com.payflow.outbox.service.OutboxService;
 import com.payflow.payment.api.dto.MerchantPaymentCommandRequest;
 import com.payflow.payment.domain.Payment;
 import com.payflow.payment.domain.PaymentStatus;
@@ -54,6 +55,9 @@ class MerchantPaymentServiceTest {
     @Mock
     private WalletLedgerClient walletLedgerClient;
 
+    @Mock
+    private OutboxService outboxService;
+
     private MerchantPaymentService service;
 
     @BeforeEach
@@ -63,6 +67,7 @@ class MerchantPaymentServiceTest {
                 paymentRepository,
                 idempotencyService,
                 walletLedgerClient,
+                outboxService,
                 objectMapper,
                 new NoOpTransactionManager()
         );
