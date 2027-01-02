@@ -10,6 +10,7 @@ import com.payflow.merchant.config.MerchantProperties;
 import com.payflow.merchant.domain.Merchant;
 import com.payflow.merchant.domain.MerchantApiKey;
 import com.payflow.merchant.domain.MerchantStatus;
+import com.payflow.merchant.integration.MerchantAuditClient;
 import com.payflow.merchant.repository.MerchantApiKeyRepository;
 import com.payflow.merchant.repository.MerchantRepository;
 import com.payflow.merchant.security.MerchantApiKeyPrincipal;
@@ -20,7 +21,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -47,17 +50,20 @@ public class MerchantApiKeyService {
     private final MerchantRepository merchantRepository;
     private final MerchantApiKeyRepository apiKeyRepository;
     private final MerchantProperties merchantProperties;
+    private final MerchantAuditClient auditClient;
     private final Clock clock;
 
     public MerchantApiKeyService(
             MerchantRepository merchantRepository,
             MerchantApiKeyRepository apiKeyRepository,
             MerchantProperties merchantProperties,
+            MerchantAuditClient auditClient,
             Clock clock
     ) {
         this.merchantRepository = Objects.requireNonNull(merchantRepository, "merchantRepository must not be null");
         this.apiKeyRepository = Objects.requireNonNull(apiKeyRepository, "apiKeyRepository must not be null");
         this.merchantProperties = Objects.requireNonNull(merchantProperties, "merchantProperties must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -128,6 +134,17 @@ public class MerchantApiKeyService {
                 ));
         key.revoke();
         apiKeyRepository.saveAndFlush(key);
+        Map<String, Object> auditMetadata = new LinkedHashMap<>();
+        auditMetadata.put("merchantId", merchant.getId().toString());
+        auditMetadata.put("keyPrefix", key.getKeyPrefix());
+        auditClient.record(
+                ownerUserId,
+                "ROLE_MERCHANT",
+                "API_KEY_REVOKED",
+                "MERCHANT_API_KEY",
+                key.getId(),
+                auditMetadata
+        );
         log.info("Revoked merchant API key [keyId={}, merchantId={}, keyPrefix={}]",
                 key.getId(), merchant.getId(), key.getKeyPrefix());
     }

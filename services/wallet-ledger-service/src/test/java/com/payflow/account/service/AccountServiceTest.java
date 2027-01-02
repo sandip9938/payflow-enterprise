@@ -39,6 +39,9 @@ class AccountServiceTest {
     @Mock
     private AccountRepository accountRepository;
 
+    @Mock
+    private AccountAuditClient auditClient;
+
     private RecordingTransactionManager transactionManager;
     private AccountService accountService;
     private AccountNumberGenerator generator;
@@ -48,7 +51,7 @@ class AccountServiceTest {
         generator = new AccountNumberGenerator();
         AccountProvisioningProperties properties = new AccountProvisioningProperties("INR");
         transactionManager = new RecordingTransactionManager();
-        accountService = new AccountService(accountRepository, generator, properties, transactionManager);
+        accountService = new AccountService(accountRepository, generator, properties, auditClient, transactionManager);
     }
 
     @Test

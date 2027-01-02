@@ -41,3 +41,5 @@ payflow:
   wallet-ledger:
     base-url: ${WALLET_LEDGER_SERVICE_URL}
     internal-service-token: ${INTERNAL_SERVICE_TOKEN}
+  audit:
+    payment-base-url: ${PAYMENT_SERVICE_URL}

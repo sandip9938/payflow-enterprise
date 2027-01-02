@@ -17,3 +17,5 @@ payflow:
   wallet-ledger:
     provisioning-enabled: false
     internal-service-token: ${INTERNAL_SERVICE_TOKEN:payflow-test-only-internal-service-token}
+  audit:
+    enabled: false

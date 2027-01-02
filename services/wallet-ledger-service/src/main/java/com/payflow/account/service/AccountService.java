@@ -8,8 +8,10 @@ import com.payflow.account.security.RoleName;
 import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.ResourceNotFoundException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -42,6 +44,7 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final AccountNumberGenerator accountNumberGenerator;
     private final AccountProvisioningProperties provisioningProperties;
+    private final AccountAuditClient auditClient;
     private final TransactionTemplate requiresNewWriteTemplate;
     private final TransactionTemplate requiresNewReadTemplate;
 
@@ -49,6 +52,7 @@ public class AccountService {
             AccountRepository accountRepository,
             AccountNumberGenerator accountNumberGenerator,
             AccountProvisioningProperties provisioningProperties,
+            AccountAuditClient auditClient,
             PlatformTransactionManager transactionManager
     ) {
         this.accountRepository = Objects.requireNonNull(accountRepository, "accountRepository must not be null");
@@ -56,6 +60,7 @@ public class AccountService {
                 accountNumberGenerator, "accountNumberGenerator must not be null");
         this.provisioningProperties = Objects.requireNonNull(
                 provisioningProperties, "provisioningProperties must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
         Objects.requireNonNull(transactionManager, "transactionManager must not be null");
 
         this.requiresNewWriteTemplate = new TransactionTemplate(transactionManager);
@@ -226,6 +231,22 @@ public class AccountService {
         Account saved = accountRepository.saveAndFlush(account);
 
         boolean hasReason = reason != null && !reason.isBlank();
+        Map<String, Object> auditMetadata = new LinkedHashMap<>();
+        auditMetadata.put("accountNumber", saved.getAccountNumber());
+        auditMetadata.put("fromStatus", previousStatus.name());
+        auditMetadata.put("toStatus", saved.getStatus().name());
+        auditMetadata.put("version", saved.getVersion());
+        if (hasReason) {
+            auditMetadata.put("reason", reason.trim());
+        }
+        auditClient.record(
+                adminUserId,
+                "ROLE_ADMIN",
+                "ACCOUNT_STATUS_UPDATED",
+                "ACCOUNT",
+                saved.getId(),
+                auditMetadata
+        );
         log.info("Updated account status [accountId={}, adminUserId={}, fromStatus={}, toStatus={}, version={}, hasReason={}]",
                 saved.getId(), adminUserId, previousStatus, saved.getStatus(), saved.getVersion(), hasReason);
         return saved;

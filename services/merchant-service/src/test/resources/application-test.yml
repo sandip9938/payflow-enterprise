@@ -17,6 +17,8 @@ payflow:
   outbox:
     scheduler-enabled: false
     allow-insecure-http: true
+  audit:
+    enabled: false
   clients:
     # Test-only internal service token; never used outside automated tests.
     internal-service-token: ${INTERNAL_SERVICE_TOKEN:payflow-test-only-internal-service-token}

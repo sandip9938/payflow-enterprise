@@ -15,6 +15,7 @@ import com.payflow.merchant.domain.Merchant;
 import com.payflow.merchant.domain.MerchantStatus;
 import com.payflow.merchant.domain.SettlementPayout;
 import com.payflow.merchant.domain.SettlementStatus;
+import com.payflow.merchant.integration.MerchantAuditClient;
 import com.payflow.merchant.integration.MerchantWalletClient;
 import com.payflow.merchant.integration.MerchantWalletClient.AccountSnapshot;
 import com.payflow.merchant.integration.MerchantWalletClient.JournalPostingPayload;
@@ -61,6 +62,7 @@ public class SettlementService {
     private final SettlementPayoutRepository settlementRepository;
     private final MerchantWalletClient walletClient;
     private final OutboxService outboxService;
+    private final MerchantAuditClient auditClient;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate readTemplate;
@@ -70,6 +72,7 @@ public class SettlementService {
             SettlementPayoutRepository settlementRepository,
             MerchantWalletClient walletClient,
             OutboxService outboxService,
+            MerchantAuditClient auditClient,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
     ) {
@@ -77,6 +80,7 @@ public class SettlementService {
         this.settlementRepository = Objects.requireNonNull(settlementRepository, "settlementRepository must not be null");
         this.walletClient = Objects.requireNonNull(walletClient, "walletClient must not be null");
         this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         Objects.requireNonNull(transactionManager, "transactionManager must not be null");
 
@@ -271,6 +275,14 @@ public class SettlementService {
             return persisted;
         }));
 
+        auditClient.record(
+                adminUserId,
+                "ROLE_ADMIN",
+                "SETTLEMENT_DECISION_RECORDED",
+                "SETTLEMENT_PAYOUT",
+                updated.getId(),
+                settlementEventPayload(updated)
+        );
         log.info("Settlement payout updated [settlementId={}, adminUserId={}, status={}]",
                 updated.getId(), adminUserId, updated.getStatus());
         return SettlementResponse.from(updated);
@@ -344,6 +356,14 @@ public class SettlementService {
             return persisted;
         }));
 
+        auditClient.record(
+                adminUserId,
+                "ROLE_ADMIN",
+                "SETTLEMENT_DECISION_RECORDED",
+                "SETTLEMENT_PAYOUT",
+                rejected.getId(),
+                settlementEventPayload(rejected)
+        );
         log.info("Settlement payout rejected and reversed [settlementId={}, adminUserId={}, originalJournalId={}]",
                 rejected.getId(), adminUserId, target.originalJournalId());
         return SettlementResponse.from(rejected);

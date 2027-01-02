@@ -56,11 +56,14 @@ class KycServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private KycAuditClient auditClient;
+
     private KycService kycService;
 
     @BeforeEach
     void setUp() {
-        kycService = new KycService(kycProfileRepository, userRepository, LIMITS, FIXED_CLOCK);
+        kycService = new KycService(kycProfileRepository, userRepository, LIMITS, FIXED_CLOCK, auditClient);
     }
 
     @Test

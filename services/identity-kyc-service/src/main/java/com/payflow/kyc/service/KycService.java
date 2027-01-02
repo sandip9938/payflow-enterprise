@@ -17,7 +17,9 @@ import com.payflow.kyc.domain.KycTier;
 import com.payflow.kyc.repository.KycProfileRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,17 +56,20 @@ public class KycService {
     private final UserRepository userRepository;
     private final KycLimitProperties kycLimitProperties;
     private final Clock clock;
+    private final KycAuditClient auditClient;
 
     public KycService(
             KycProfileRepository kycProfileRepository,
             UserRepository userRepository,
             KycLimitProperties kycLimitProperties,
-            Clock clock
+            Clock clock,
+            KycAuditClient auditClient
     ) {
         this.kycProfileRepository = Objects.requireNonNull(kycProfileRepository, "kycProfileRepository must not be null");
         this.userRepository = Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.kycLimitProperties = Objects.requireNonNull(kycLimitProperties, "kycLimitProperties must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
     }
 
     /**
@@ -179,6 +184,21 @@ public class KycService {
         }
 
         KycProfile saved = kycProfileRepository.saveAndFlush(profile);
+        Map<String, Object> auditMetadata = new LinkedHashMap<>();
+        auditMetadata.put("subjectUserId", saved.getUser().getId().toString());
+        auditMetadata.put("fromStatus", KycStatus.PENDING.name());
+        auditMetadata.put("toStatus", saved.getStatus().name());
+        auditMetadata.put("tier", saved.getTier().name());
+        auditMetadata.put("hasRejectionReason",
+                request.rejectionReason() != null && !request.rejectionReason().isBlank());
+        auditClient.record(
+                adminUserId,
+                "ROLE_ADMIN",
+                "KYC_DECISION_RECORDED",
+                "KYC_PROFILE",
+                saved.getId(),
+                auditMetadata
+        );
         log.info("KYC decision recorded [kycId={}, userId={}, verifiedBy={}, fromStatus={}, toStatus={}, tier={}]",
                 saved.getId(), saved.getUser().getId(), adminUserId, KycStatus.PENDING,
                 saved.getStatus(), saved.getTier());
