@@ -31,9 +31,8 @@ public class OpenApiConfig {
                         .description("REST API specification for PayFlow Enterprise (Digital Wallet, "
                                 + "Double-Entry Ledger, Merchant Payments, Risk, Audit & Reconciliation).")
                         .contact(new Contact().name("PayFlow Enterprise")))
-                .addSecurityItem(new SecurityRequirement()
-                        .addList(BEARER_AUTH_SCHEME)
-                        .addList(API_KEY_AUTH_SCHEME))
+                .addSecurityItem(new SecurityRequirement().addList(BEARER_AUTH_SCHEME))
+                .addSecurityItem(new SecurityRequirement().addList(API_KEY_AUTH_SCHEME))
                 .components(new Components()
                         .addSecuritySchemes(BEARER_AUTH_SCHEME, new SecurityScheme()
                                 .name(BEARER_AUTH_SCHEME)

@@ -45,7 +45,7 @@ This guide summarizes the real, verified engineering decisions implemented in Pa
 - **Read-Only Audit API:** `GET /api/v1/admin/audit-logs` allows only `ADMIN`/`AUDITOR` and exposes zero write/delete endpoints (`405 Method Not Allowed`).
 
 ### Q6: What trade-offs / future improvements would you highlight in an interview?
-1. **Extract Shared Security Module:** JWT verifier and RFC 7807 filter writers are currently duplicated across microservices (`SR-002` chore deferred to keep feature PRs focused).
+1. **Extract Shared Security Module:** JWT verifier and RFC 7807 filter writers are currently duplicated across microservices (deferred to a dedicated refactoring PR to keep feature PRs focused).
 2. **Event Broker / Async Audit:** Audit forwarding uses best-effort HTTP POST; moving to an outbox-backed relay or Kafka would guarantee zero dropped audit logs during transient `payment-service` outages.
 3. **DNS Pinning for Webhooks:** Webhook registration checks literal/resolved IPs at registration time; pinning resolved IPs at HTTP connect time prevents DNS rebinding attacks.
 4. **Notification-Webhook Microservice:** Currently `merchant-service` executes `OutboxDispatcher` directly; moving dispatch to the dedicated `notification-webhook-service` scales webhook delivery independently.

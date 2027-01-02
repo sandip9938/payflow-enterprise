@@ -17,13 +17,18 @@ class OpenApiSmokeTest extends AbstractIntegrationTest {
     private MockMvc mockMvc;
 
     @Test
-    void openApiSpecIsPubliclyAccessibleAndDefinesJwtAndApiKeySchemes() throws Exception {
+    void openApiSpecIsPubliclyAccessibleAndDefinesOrSecuritySchemes() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").isNotEmpty())
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
                 .andExpect(jsonPath("$.components.securitySchemes.apiKeyAuth.type").value("apiKey"))
-                .andExpect(jsonPath("$.components.securitySchemes.apiKeyAuth.name").value("X-API-Key"));
+                .andExpect(jsonPath("$.components.securitySchemes.apiKeyAuth.name").value("X-API-Key"))
+                .andExpect(jsonPath("$.security.length()").value(2))
+                .andExpect(jsonPath("$.security[0].bearerAuth").exists())
+                .andExpect(jsonPath("$.security[0].apiKeyAuth").doesNotExist())
+                .andExpect(jsonPath("$.security[1].apiKeyAuth").exists())
+                .andExpect(jsonPath("$.security[1].bearerAuth").doesNotExist());
     }
 }
