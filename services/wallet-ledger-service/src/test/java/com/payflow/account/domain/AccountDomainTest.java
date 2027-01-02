@@ -174,4 +174,46 @@ class AccountDomainTest {
                 .isEqualTo("ACCOUNT_NON_ZERO_BALANCE");
         assertThat(funded.getStatus()).isEqualTo(AccountStatus.FROZEN);
     }
+
+    @Test
+    void creditAndDebitApplyLiabilityMathEnforceActiveAndPreventNegativeNonSystemBalances() {
+        Account wallet = Account.createPersonal("PFW-P-MATH000000000001", UUID.randomUUID(), "INR");
+
+        assertThat(wallet.credit(new BigDecimal("100.50"))).isEqualByComparingTo("100.5000");
+        assertThat(wallet.getBalance()).isEqualByComparingTo("100.5000");
+        assertThat(wallet.debit(new BigDecimal("40.25"))).isEqualByComparingTo("60.2500");
+        assertThat(wallet.getBalance()).isEqualByComparingTo("60.2500");
+
+        assertThatThrownBy(() -> wallet.debit(new BigDecimal("60.2501")))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("INSUFFICIENT_FUNDS");
+        assertThat(wallet.getBalance()).isEqualByComparingTo("60.2500");
+
+        // System account may go negative
+        Account clearing = new Account(
+                "SYS-CLEARING-INR", null, null, AccountType.SYSTEM_CLEARING, "INR",
+                BigDecimal.ZERO, AccountStatus.ACTIVE);
+        assertThat(clearing.debit(new BigDecimal("500.00"))).isEqualByComparingTo("-500.0000");
+
+        // Frozen account rejects both credit and debit
+        wallet.updateStatus(AccountStatus.FROZEN);
+        assertThatThrownBy(() -> wallet.credit(new BigDecimal("1.00")))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_NOT_ACTIVE");
+        assertThatThrownBy(() -> wallet.debit(new BigDecimal("1.00")))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_NOT_ACTIVE");
+
+        // Precision overflow rejected cleanly
+        Account nearMax = new Account(
+                "PFW-P-MAX0000000000001", UUID.randomUUID(), null, AccountType.PERSONAL, "INR",
+                new BigDecimal("999999999999999.0000"), AccountStatus.ACTIVE);
+        assertThatThrownBy(() -> nearMax.credit(new BigDecimal("1.0000")))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("BALANCE_OVERFLOW");
+    }
 }

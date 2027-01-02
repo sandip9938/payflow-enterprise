@@ -221,6 +221,64 @@ public class Account extends BaseEntity {
         this.status = target;
     }
 
+    /**
+     * Applies a {@code CREDIT} posting under the liability wallet model (increases balance).
+     * Rejects non-active accounts and amounts violating {@code NUMERIC(19, 4)} positivity/precision.
+     *
+     * @return the updated account balance snapshot ({@code balance_after})
+     */
+    public BigDecimal credit(BigDecimal amount) {
+        requireActiveStatus();
+        BigDecimal normalizedAmount = MoneyUtils.requirePositive(amount, "amount");
+        BigDecimal updated = normalizeBalanceAfterMath(this.balance.add(normalizedAmount));
+        this.balance = updated;
+        return updated;
+    }
+
+    /**
+     * Applies a {@code DEBIT} posting under the liability wallet model (decreases balance).
+     * Rejects non-active accounts and prevents non-system wallets from going negative.
+     *
+     * @return the updated account balance snapshot ({@code balance_after})
+     */
+    public BigDecimal debit(BigDecimal amount) {
+        requireActiveStatus();
+        BigDecimal normalizedAmount = MoneyUtils.requirePositive(amount, "amount");
+        BigDecimal updated = this.balance.subtract(normalizedAmount);
+        if (!isSystemAccount() && updated.signum() < 0) {
+            throw new BusinessRuleException(
+                    "INSUFFICIENT_FUNDS",
+                    "Insufficient Funds",
+                    "Account balance is insufficient for the requested debit."
+            );
+        }
+        BigDecimal normalizedUpdated = normalizeBalanceAfterMath(updated);
+        this.balance = normalizedUpdated;
+        return normalizedUpdated;
+    }
+
+    private void requireActiveStatus() {
+        if (this.status != AccountStatus.ACTIVE) {
+            throw new BusinessRuleException(
+                    "ACCOUNT_NOT_ACTIVE",
+                    "Account Not Active",
+                    "Account status must be ACTIVE to post ledger entries (current status: " + this.status + ")."
+            );
+        }
+    }
+
+    private static BigDecimal normalizeBalanceAfterMath(BigDecimal candidate) {
+        try {
+            return MoneyUtils.normalize(candidate, "balance");
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessRuleException(
+                    "BALANCE_OVERFLOW",
+                    "Balance Precision Overflow",
+                    "Resulting account balance exceeds supported NUMERIC(19, 4) precision."
+            );
+        }
+    }
+
     private static String requireAccountNumber(String accountNumber) {
         if (accountNumber == null || accountNumber.isBlank()) {
             throw new IllegalArgumentException("accountNumber must not be blank");
