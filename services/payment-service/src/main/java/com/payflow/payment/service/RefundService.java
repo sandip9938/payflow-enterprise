@@ -286,7 +286,11 @@ public class RefundService {
         transactionTemplate.executeWithoutResult(status ->
                 paymentRepository.findById(refundPaymentId).ifPresent(refund -> {
                     if (!refund.getStatus().isTerminal()) {
-                        refund.markFailed(ex.getErrorCode() + ": " + ex.getMessage());
+                        String failureReason = ex.getErrorCode() + ": " + ex.getMessage();
+                        if (failureReason.length() > Payment.MAX_FAILURE_REASON_LENGTH) {
+                            failureReason = failureReason.substring(0, Payment.MAX_FAILURE_REASON_LENGTH);
+                        }
+                        refund.markFailed(failureReason);
                         paymentRepository.saveAndFlush(refund);
                     }
                 }));

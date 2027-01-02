@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.payflow.common.exception.BusinessRuleException;
+import com.payflow.common.exception.PayFlowException;
 import com.payflow.payment.api.dto.RefundRequest;
 import com.payflow.payment.domain.Payment;
 import com.payflow.payment.domain.PaymentStatus;
@@ -47,6 +48,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -272,6 +274,108 @@ class RefundIntegrationTest extends AbstractIntegrationTest {
         assertThat(rejected.get()).isEqualTo(1);
         assertThat(paymentRepository.findById(original.getId()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.PARTIALLY_REFUNDED);
+        verify(walletLedgerClient, times(1)).postJournal(any());
+    }
+
+    @Test
+    void ambiguous5xxRetainsReservationAndEdgeCasesReturnExpectedStatusesAndCached422() throws Exception {
+        UUID merchantId = UUID.randomUUID();
+        UUID merchantOwnerId = UUID.randomUUID();
+        UUID customerWalletId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String merchantToken = mintToken(merchantOwnerId, Set.of(RoleName.ROLE_MERCHANT));
+
+        // 1. Missing payment -> 404 PAYMENT_NOT_FOUND
+        mockMvc.perform(post("/api/v1/payments/" + UUID.randomUUID() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-missing-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10.00}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("PAYMENT_NOT_FOUND"));
+
+        // 2. ROLE_MERCHANT refunding non-merchant P2P_TRANSFER -> 403 REFUND_ACCESS_DENIED
+        Payment p2p = new Payment(
+                "PAY-P2P-NO-MRC", PaymentType.P2P_TRANSFER, customerWalletId, merchantWalletId,
+                null, null, new BigDecimal("200.0000"), BigDecimal.ZERO, "INR", customerWalletId, null);
+        p2p.markPending();
+        p2p.markProcessing();
+        p2p.markSucceeded(UUID.randomUUID());
+        Payment savedP2p = paymentRepository.saveAndFlush(p2p);
+
+        mockMvc.perform(post("/api/v1/payments/" + savedP2p.getId() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-p2p-deny")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10.00}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("REFUND_ACCESS_DENIED"));
+
+        // 3. Refunding a REFUND payment -> 422 PAYMENT_NOT_REFUNDABLE
+        Payment refundRow = new Payment(
+                "PAY-REF-ROW", PaymentType.REFUND, merchantWalletId, customerWalletId,
+                merchantId, savedP2p.getId(), new BigDecimal("50.0000"), BigDecimal.ZERO, "INR", adminId, null);
+        refundRow.markPending();
+        refundRow.markProcessing();
+        refundRow.markSucceeded(UUID.randomUUID());
+        Payment savedRefundRow = paymentRepository.saveAndFlush(refundRow);
+
+        mockMvc.perform(post("/api/v1/payments/" + savedRefundRow.getId() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-of-ref")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10.00}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("PAYMENT_NOT_REFUNDABLE"));
+
+        // 4. Ambiguous 5xx during postJournal retains PROCESSING reservation
+        Payment original = seedSucceededMerchantPayment(
+                "PAY-MRC-502-RES", merchantId, merchantOwnerId, customerWalletId, merchantWalletId,
+                UUID.randomUUID(), new BigDecimal("1000.0000"), new BigDecimal("15.0000"));
+        when(walletLedgerClient.postJournal(any(JournalPostingPayload.class)))
+                .thenThrow(new PayFlowException(HttpStatus.BAD_GATEWAY, "LEDGER_AMBIGUOUS", "Downstream Error", "502") {
+                });
+
+        mockMvc.perform(post("/api/v1/payments/" + original.getId() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-502-ambig")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":700.00}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.errorCode").value("LEDGER_AMBIGUOUS"));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM payments WHERE original_payment_id = ?", String.class, original.getId()))
+                .isEqualTo("PROCESSING");
+
+        // Subsequent 400 refund exceeds remaining 300.00 -> 422 REFUND_AMOUNT_EXCEEDS_REMAINDER
+        mockMvc.perform(post("/api/v1/payments/" + original.getId() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-over-after-502")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":400.00}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("REFUND_AMOUNT_EXCEEDS_REMAINDER"));
+
+        // 5. Retry over-refund with same Idempotency-Key replays cached 422 problem+json
+        mockMvc.perform(post("/api/v1/payments/" + original.getId() + "/refunds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "ref-over-after-502")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":400.00}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/refund-amount-exceeds-remainder"))
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.instance").value("/api/v1/payments/" + original.getId() + "/refunds"))
+                .andExpect(jsonPath("$.errorCode").value("REFUND_AMOUNT_EXCEEDS_REMAINDER"))
+                .andExpect(jsonPath("$.correlationId").isNotEmpty())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
+
         verify(walletLedgerClient, times(1)).postJournal(any());
     }
 
