@@ -5,11 +5,11 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://payflow-api-gateway.onrender.com/api/$1"
+      "destination": "https://payflow-api-gateway-sjp5.onrender.com/api/$1"
     },
     {
       "source": "/actuator/(.*)",
-      "destination": "https://payflow-api-gateway.onrender.com/actuator/$1"
+      "destination": "https://payflow-api-gateway-sjp5.onrender.com/actuator/$1"
     },
     {
       "source": "/(.*)",
