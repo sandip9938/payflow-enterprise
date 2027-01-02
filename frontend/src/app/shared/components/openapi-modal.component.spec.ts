@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OpenApiModalComponent } from './openapi-modal.component';
+import { OPENAPI_ENDPOINTS, OpenApiModalComponent } from './openapi-modal.component';
 
 describe('OpenApiModalComponent', () => {
   beforeEach(() => TestBed.resetTestingModule());
@@ -25,5 +25,12 @@ describe('OpenApiModalComponent', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance.filtered().length).toBe(1);
     expect(fixture.componentInstance.filtered()[0].path).toBe('/api/v1/admin/reconciliation/run');
+  });
+
+  it('matches exact backend role annotations for /kyc/me and /refunds', () => {
+    const kycMe = OPENAPI_ENDPOINTS.find((ep) => ep.path === '/api/v1/kyc/me');
+    const refunds = OPENAPI_ENDPOINTS.find((ep) => ep.path === '/api/v1/payments/{paymentId}/refunds');
+    expect(kycMe?.roles).toBe('USER, MERCHANT');
+    expect(refunds?.roles).toBe('MERCHANT, ADMIN');
   });
 });

@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastService } from '../../core/ui/toast.service';
-import { AuditLogsComponent } from './audit-logs.component';
+import { AuditLogsComponent, toUtcIso } from './audit-logs.component';
 import { AuditLogResponse } from './models/admin.models';
 import { AdminService } from './services/admin.service';
 
@@ -63,5 +63,12 @@ describe('AuditLogsComponent', () => {
         size: 20,
       })
     );
+  });
+
+  it('normalizes datetime-local values to valid UTC ISO-8601 strings', () => {
+    expect(toUtcIso('2027-01-02T12:30')).toBe('2027-01-02T12:30:00Z');
+    expect(toUtcIso('2027-01-02T12:30:45')).toBe('2027-01-02T12:30:45Z');
+    expect(toUtcIso('2027-01-02T12:30:45Z')).toBe('2027-01-02T12:30:45Z');
+    expect(toUtcIso('   ')).toBeUndefined();
   });
 });

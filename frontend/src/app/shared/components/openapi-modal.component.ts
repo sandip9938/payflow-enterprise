@@ -23,7 +23,7 @@ export const OPENAPI_ENDPOINTS: readonly OpenApiEndpointItem[] = [
   { service: 'Identity & KYC', method: 'POST', path: '/api/v1/auth/logout', auth: 'Bearer', roles: 'Authenticated', idempotencyRequired: false, summary: 'Revoke refresh token session' },
   { service: 'Identity & KYC', method: 'GET', path: '/api/v1/auth/me', auth: 'Bearer', roles: 'Authenticated', idempotencyRequired: false, summary: 'Fetch current user profile & RBAC roles' },
   { service: 'Identity & KYC', method: 'POST', path: '/api/v1/kyc/submissions', auth: 'Bearer', roles: 'USER, MERCHANT', idempotencyRequired: false, summary: 'Submit KYC document (stores masked last4 only)' },
-  { service: 'Identity & KYC', method: 'GET', path: '/api/v1/kyc/me', auth: 'Bearer', roles: 'Authenticated', idempotencyRequired: false, summary: 'View current KYC tier, status & velocity limits' },
+  { service: 'Identity & KYC', method: 'GET', path: '/api/v1/kyc/me', auth: 'Bearer', roles: 'USER, MERCHANT', idempotencyRequired: false, summary: 'View current KYC tier, status & velocity limits' },
   { service: 'Identity & KYC', method: 'PATCH', path: '/api/v1/admin/kyc/{id}/decision', auth: 'Bearer', roles: 'ADMIN', idempotencyRequired: false, summary: 'Approve (upgrade tier) or reject (reason required) KYC submission' },
 
   // Wallet & Ledger (:8082)
@@ -37,7 +37,7 @@ export const OPENAPI_ENDPOINTS: readonly OpenApiEndpointItem[] = [
   { service: 'Payment, Risk & Audit', method: 'POST', path: '/api/v1/payments/deposits', auth: 'Bearer', roles: 'USER, ADMIN', idempotencyRequired: true, summary: 'Idempotent simulated wallet top-up' },
   { service: 'Payment, Risk & Audit', method: 'POST', path: '/api/v1/transfers', auth: 'Bearer', roles: 'USER, MERCHANT', idempotencyRequired: true, summary: 'Idempotent P2P transfer with fee split & risk guard' },
   { service: 'Payment, Risk & Audit', method: 'GET', path: '/api/v1/payments', auth: 'Bearer', roles: 'Authenticated', idempotencyRequired: false, summary: 'Paginated payment history filtered by date/type' },
-  { service: 'Payment, Risk & Audit', method: 'POST', path: '/api/v1/payments/{paymentId}/refunds', auth: 'Bearer', roles: 'USER, MERCHANT, ADMIN', idempotencyRequired: true, summary: 'Full or partial compensating journal refund' },
+  { service: 'Payment, Risk & Audit', method: 'POST', path: '/api/v1/payments/{paymentId}/refunds', auth: 'Bearer', roles: 'MERCHANT, ADMIN', idempotencyRequired: true, summary: 'Full or partial compensating journal refund' },
   { service: 'Payment, Risk & Audit', method: 'GET', path: '/api/v1/admin/risk-alerts', auth: 'Bearer', roles: 'ADMIN, AUDITOR', idempotencyRequired: false, summary: 'List velocity & limit risk alerts with filters' },
   { service: 'Payment, Risk & Audit', method: 'PATCH', path: '/api/v1/admin/risk-alerts/{alertId}', auth: 'Bearer', roles: 'ADMIN', idempotencyRequired: false, summary: 'Resolve alert as RESOLVED_SAFE or CONFIRMED_FRAUD' },
   { service: 'Payment, Risk & Audit', method: 'GET', path: '/api/v1/admin/audit-logs', auth: 'Bearer', roles: 'ADMIN, AUDITOR', idempotencyRequired: false, summary: 'Strictly read-only immutable audit log query' },

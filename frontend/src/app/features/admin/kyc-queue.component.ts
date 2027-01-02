@@ -106,9 +106,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
                             type="button"
                             class="btn btn-primary xs-btn"
                             [disabled]="busyId() === item.id"
-                            (click)="approve(item.id)"
+                            (click)="approve(item.id, item.tier || 'TIER_1')"
                           >
-                            Approve ({{ selectedTier }})
+                            Approve ({{ item.tier || 'TIER_1' }})
                           </button>
                           <button
                             type="button"
@@ -321,7 +321,7 @@ export class KycQueueComponent {
       {
         id,
         status: 'PENDING',
-        tier: null,
+        tier: this.selectedTier,
         documentType: null,
         documentLast4: null,
         rejectionReason: null,
@@ -333,13 +333,13 @@ export class KycQueueComponent {
     this.newProfileId = '';
   }
 
-  approve(id: string): void {
+  approve(id: string, tier: KycTier): void {
     if (!this.isAdmin) {
       return;
     }
     this.busyId.set(id);
     this.adminService
-      .decideKyc(id, { decision: 'APPROVED', tier: this.selectedTier })
+      .decideKyc(id, { decision: 'APPROVED', tier })
       .subscribe({
         next: (res) => {
           this.busyId.set(null);

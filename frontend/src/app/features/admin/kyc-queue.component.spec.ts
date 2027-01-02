@@ -100,7 +100,7 @@ describe('KycQueueComponent', () => {
     component.newProfileId = KYC_ID;
     component.selectedTier = 'TIER_2';
     component.addSubmission();
-    component.approve(KYC_ID);
+    component.approve(KYC_ID, 'TIER_2');
     fixture.detectChanges();
 
     expect(adminMock.decideKyc).toHaveBeenCalledWith(KYC_ID, {
@@ -108,5 +108,49 @@ describe('KycQueueComponent', () => {
       tier: 'TIER_2',
     });
     expect(component.items()[0].tier).toBe('TIER_2');
+  });
+
+  it('preserves each queued row approval tier when dropdown selection changes', () => {
+    const rowA = '11111111-1111-4111-8111-111111111111';
+    const rowB = '22222222-2222-4222-8222-222222222222';
+    const adminMock = {
+      decideKyc: vi.fn((id: string, body: { tier?: string }) =>
+        of(makeResponse({ id, status: 'APPROVED', tier: (body.tier as 'TIER_1' | 'TIER_2') ?? 'TIER_1' }))
+      ),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [KycQueueComponent],
+      providers: [
+        { provide: AdminService, useValue: adminMock },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(KycQueueComponent);
+    fixture.componentRef.setInput('isAdmin', true);
+    const component = fixture.componentInstance;
+
+    component.selectedTier = 'TIER_1';
+    component.newProfileId = rowA;
+    component.addSubmission();
+
+    component.selectedTier = 'TIER_2';
+    component.newProfileId = rowB;
+    component.addSubmission();
+    fixture.detectChanges();
+
+    // Find Approve button inside rowA's table row and click it
+    const rows = Array.from(fixture.nativeElement.querySelectorAll('tbody tr')) as HTMLTableRowElement[];
+    const trA = rows.find((r) => r.textContent?.includes(rowA))!;
+    expect(trA.textContent).toContain('Approve (TIER_1)');
+    const approveBtnA = trA.querySelector('button.btn-primary') as HTMLButtonElement;
+    approveBtnA.click();
+    fixture.detectChanges();
+
+    expect(adminMock.decideKyc).toHaveBeenCalledWith(rowA, {
+      decision: 'APPROVED',
+      tier: 'TIER_1',
+    });
   });
 });

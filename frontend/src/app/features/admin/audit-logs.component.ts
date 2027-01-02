@@ -5,6 +5,23 @@ import { PagedResponse } from '../wallet/models/wallet.models';
 import { AuditLogResponse } from './models/admin.models';
 import { AdminService } from './services/admin.service';
 
+export function toUtcIso(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    return `${trimmed}:00Z`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    return `${trimmed}Z`;
+  }
+  return trimmed;
+}
+
 @Component({
   selector: 'pf-audit-logs',
   standalone: true,
@@ -272,8 +289,8 @@ export class AuditLogsComponent implements OnInit {
         action: this.action,
         entityType: this.entityType,
         correlationId: this.correlationId,
-        from: this.fromLocal ? `${this.fromLocal}:00Z` : undefined,
-        to: this.toLocal ? `${this.toLocal}:00Z` : undefined,
+        from: toUtcIso(this.fromLocal),
+        to: toUtcIso(this.toLocal),
         page,
         size: 20,
       })

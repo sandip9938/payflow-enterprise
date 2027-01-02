@@ -80,7 +80,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
             type="button"
             class="btn btn-danger"
             [disabled]="submitting()"
-            (click)="decide('REJECTED')"
+            (click)="openRejectConfirm()"
           >
             Reject &amp; Reverse to Wallet
           </button>
@@ -131,6 +131,36 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
         </div>
       }
     </section>
+
+    @if (confirmingRejectId(); as targetId) {
+      <div class="modal-backdrop" (click)="closeRejectConfirm()">
+        <div
+          class="modal glass-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Settlement Rejection and Reversal"
+          (click)="$event.stopPropagation()"
+        >
+          <span class="pill pill-error mono">IRREVERSIBLE REVERSAL</span>
+          <h3>Reject settlement &amp; reverse funds?</h3>
+          <p class="muted small mono break">Settlement ID: {{ targetId }}</p>
+          <p class="warn-note">
+            <strong>Warning:</strong> Rejecting this settlement posts a compensating <code class="mono">REVERSAL</code> journal back to the merchant wallet.
+          </p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" (click)="closeRejectConfirm()">Cancel</button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              [disabled]="submitting()"
+              (click)="confirmReject()"
+            >
+              {{ submitting() ? 'Reversing…' : 'Confirm Reject & Reverse' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: `
     .card {
@@ -206,6 +236,46 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       margin: 0.25rem 0 0;
       font-size: 0.86rem;
     }
+    .small {
+      font-size: 0.74rem;
+    }
+    .warn-note {
+      margin: 0;
+      padding: 0.65rem 0.8rem;
+      border-radius: var(--radius-sm);
+      background: var(--status-error-bg);
+      border: 1px solid var(--status-error-border);
+      color: var(--status-error-fg);
+      font-size: 0.8rem;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1040;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 1rem;
+      background: rgba(5, 8, 16, 0.64);
+      backdrop-filter: blur(6px);
+    }
+    .modal {
+      width: min(460px, 100%);
+      padding: 1.4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      background: var(--bg-surface-strong);
+      border-color: var(--glass-border-strong);
+    }
+    .modal h3 {
+      margin: 0;
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.6rem;
+    }
   `,
 })
 export class SettlementQueueComponent {
@@ -220,13 +290,40 @@ export class SettlementQueueComponent {
   readonly submitting = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly history = signal<SettlementResponse[]>([]);
+  readonly confirmingRejectId = signal<string | null>(null);
+
+  openRejectConfirm(): void {
+    if (!this.isAdmin) {
+      return;
+    }
+    this.errorMsg.set(null);
+    const id = this.settlementId.trim();
+    if (!UUID_PATTERN.test(id)) {
+      this.errorMsg.set('Enter a valid settlement payout UUID.');
+      return;
+    }
+    this.confirmingRejectId.set(id);
+  }
+
+  closeRejectConfirm(): void {
+    this.confirmingRejectId.set(null);
+  }
+
+  confirmReject(): void {
+    if (!this.isAdmin || !this.confirmingRejectId()) {
+      return;
+    }
+    this.decide('REJECTED');
+  }
 
   decide(decision: Exclude<SettlementStatus, 'REQUESTED'>): void {
     if (!this.isAdmin) {
       return;
     }
     this.errorMsg.set(null);
-    const id = this.settlementId.trim();
+    const id = decision === 'REJECTED' && this.confirmingRejectId()
+      ? this.confirmingRejectId()!
+      : this.settlementId.trim();
     if (!UUID_PATTERN.test(id)) {
       this.errorMsg.set('Enter a valid settlement payout UUID.');
       return;
@@ -242,6 +339,9 @@ export class SettlementQueueComponent {
       .subscribe({
         next: (res) => {
           this.submitting.set(false);
+          if (decision === 'REJECTED') {
+            this.confirmingRejectId.set(null);
+          }
           this.history.update((list) => [res, ...list.filter((r) => r.id !== res.id)]);
           this.toast.show(
             decision === 'REJECTED' ? 'info' : 'success',
