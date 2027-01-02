@@ -104,6 +104,15 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: 8084
+      DB_URL: jdbc:postgresql://postgres:5432/${MERCHANT_DB:-payflow_merchant}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
+      # Local development default only; override via JWT_SECRET outside local dev.
+      JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      # Local development default only; override via INTERNAL_SERVICE_TOKEN outside local dev.
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-payflow-dev-only-internal-service-token}
 
   notification-webhook-service:
     build:
