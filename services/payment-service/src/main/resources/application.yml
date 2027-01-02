@@ -37,3 +37,7 @@ management:
   info:
     env:
       enabled: false
+
+payflow:
+  idempotency:
+    ttl: ${IDEMPOTENCY_KEY_TTL:PT24H}
