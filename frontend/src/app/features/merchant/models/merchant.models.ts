@@ -42,3 +42,76 @@ export interface RefundResponse {
   status: PaymentStatus;
   createdAt: string;
 }
+
+export type ApiKeyStatus = 'ACTIVE' | 'REVOKED';
+
+export interface IssueApiKeyRequest {
+  label: string;
+  expiresAt?: string;
+}
+
+export interface ApiKeyIssuedResponse {
+  id: string;
+  keyPrefix: string;
+  apiKey: string;
+  label: string;
+  status: ApiKeyStatus;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeySummaryResponse {
+  id: string;
+  keyPrefix: string;
+  label: string;
+  status: ApiKeyStatus;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export type WebhookEndpointStatus = 'ACTIVE' | 'DISABLED';
+
+export interface RegisterWebhookRequest {
+  url: string;
+  events: string[];
+}
+
+export interface WebhookCreatedResponse {
+  id: string;
+  url: string;
+  signingSecret: string;
+  events: string[];
+  status: WebhookEndpointStatus;
+  createdAt: string;
+}
+
+export interface WebhookSummaryResponse {
+  id: string;
+  url: string;
+  events: string[];
+  status: WebhookEndpointStatus;
+  createdAt: string;
+}
+
+export type MerchantSettlementStatus = 'REQUESTED' | 'APPROVED' | 'PAID' | 'REJECTED';
+
+export interface MerchantSettlementRequest {
+  amount: number;
+  currency: string;
+  bankReference?: string;
+}
+
+export interface MerchantSettlementResponse {
+  id: string;
+  merchantId: string;
+  sourceAccountId: string;
+  journalId: string | null;
+  amount: number | string;
+  currency: string;
+  bankReference: string | null;
+  status: MerchantSettlementStatus;
+  reviewedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

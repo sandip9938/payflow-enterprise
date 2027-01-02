@@ -3,16 +3,34 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { AuthService } from '../../core/auth/auth.service';
 import { AccountSummary } from '../wallet/models/wallet.models';
 import { WalletService } from '../wallet/services/wallet.service';
+import { ApiKeysComponent } from './api-keys.component';
 import { MerchantOnboardingModalComponent } from './merchant-onboarding-modal.component';
 import { MerchantPaymentsComponent } from './merchant-payments.component';
 import { MerchantResponse } from './models/merchant.models';
 import { formatBpsLabel } from './services/merchant-fee.util';
 import { MerchantService } from './services/merchant.service';
+import { SettlementsComponent } from './settlements.component';
+import { WebhooksComponent } from './webhooks.component';
+
+type MerchantTab = 'payments' | 'api-keys' | 'webhooks' | 'settlements';
+
+const MERCHANT_TABS: readonly { id: MerchantTab; label: string }[] = [
+  { id: 'payments', label: 'Payments & Refunds' },
+  { id: 'api-keys', label: 'API Keys' },
+  { id: 'webhooks', label: 'Webhooks' },
+  { id: 'settlements', label: 'Settlements' },
+];
 
 @Component({
   selector: 'pf-merchant-shell',
   standalone: true,
-  imports: [MerchantOnboardingModalComponent, MerchantPaymentsComponent],
+  imports: [
+    MerchantOnboardingModalComponent,
+    MerchantPaymentsComponent,
+    ApiKeysComponent,
+    WebhooksComponent,
+    SettlementsComponent,
+  ],
   template: `
     <div class="mrc-wrap">
       @if (loading()) {
@@ -66,15 +84,46 @@ import { MerchantService } from './services/merchant.service';
           <article class="glass-card kpi">
             <span class="subtle small mono">WEBHOOK DELIVERY SLA</span>
             <strong class="mono kpi-val">HMAC-SHA256</strong>
-            <span class="muted small">API Keys, Webhooks &amp; Settlements console arrives in Part 2 (#40).</span>
+            <span class="muted small">Outbox retries with exponential backoff &amp; signed headers.</span>
           </article>
         </section>
 
-        <pf-merchant-payments
-          [merchantWalletId]="m.walletAccountId"
-          [feeBps]="m.feeBps"
-          (balanceChanged)="refreshWalletBalance()"
-        />
+        <div class="tab-bar" role="tablist" aria-label="Merchant console sections">
+          @for (tab of tabs; track tab.id) {
+            <button
+              type="button"
+              role="tab"
+              class="tab-btn"
+              [class.active]="activeTab() === tab.id"
+              [attr.aria-selected]="activeTab() === tab.id"
+              (click)="activeTab.set(tab.id)"
+            >
+              {{ tab.label }}
+            </button>
+          }
+        </div>
+
+        @switch (activeTab()) {
+          @case ('payments') {
+            <pf-merchant-payments
+              [merchantWalletId]="m.walletAccountId"
+              [feeBps]="m.feeBps"
+              (balanceChanged)="refreshWalletBalance()"
+            />
+          }
+          @case ('api-keys') {
+            <pf-api-keys />
+          }
+          @case ('webhooks') {
+            <pf-webhooks />
+          }
+          @case ('settlements') {
+            <pf-settlements
+              [defaultCurrency]="m.defaultCurrency"
+              (balanceChanged)="refreshWalletBalance()"
+            />
+          }
+        }
         } @else {
           <pf-merchant-onboarding-modal (onboarded)="handleOnboarded($event)" />
         }
@@ -146,6 +195,31 @@ import { MerchantService } from './services/merchant.service';
     .small {
       font-size: 0.72rem;
     }
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-self: flex-start;
+      padding: 0.25rem;
+      border-radius: var(--radius-pill);
+      background: var(--bg-input);
+      border: 1px solid var(--glass-border);
+      gap: 0.25rem;
+    }
+    .tab-btn {
+      padding: 0.45rem 0.95rem;
+      border-radius: var(--radius-pill);
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 0.82rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--text-primary);
+    }
     @media (max-width: 900px) {
       .kpi-grid {
         grid-template-columns: 1fr;
@@ -158,6 +232,8 @@ export class MerchantShellComponent implements OnInit {
   private readonly walletService = inject(WalletService);
   private readonly authService = inject(AuthService);
 
+  readonly tabs = MERCHANT_TABS;
+  readonly activeTab = signal<MerchantTab>('payments');
   readonly loading = signal(true);
   readonly loadError = signal(false);
   readonly merchant = signal<MerchantResponse | null>(null);
