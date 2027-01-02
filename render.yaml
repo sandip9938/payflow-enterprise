@@ -1,0 +1,201 @@
+# Render Blueprint — PayFlow Enterprise Free Tier Deployment (No Credit Card)
+# Pairs with:
+#   - Neon.tech (Free PostgreSQL 16 with 4 databases: payflow_identity, payflow_ledger, payflow_payment, payflow_merchant)
+#   - Vercel (Free Angular 19 SPA using frontend/vercel.json same-origin proxy)
+#
+# NOTE: Set identical JWT_SECRET (Base64 >= 32 bytes) and INTERNAL_SERVICE_TOKEN across services.
+# Generate locally:
+#   openssl rand -base64 48   # JWT_SECRET
+#   openssl rand -hex 32      # INTERNAL_SERVICE_TOKEN
+#
+# notification-webhook-service is intentionally omitted here because it currently has no
+# business REST controllers or DB migrations (placeholder worker).
+
+services:
+  - type: web
+    name: payflow-identity-kyc
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/identity-kyc-service/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: "8081"
+      - key: SERVER_PORT
+        value: "8081"
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ISSUER
+        value: payflow-enterprise
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: WALLET_LEDGER_SERVICE_URL
+        value: https://payflow-wallet-ledger.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://payflow-payment.onrender.com
+      - key: DEFAULT_CURRENCY
+        value: INR
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:+UseSerialGC -Xmx220m -Xss512k -XX:MaxMetaspaceSize=140m -Djava.security.egd=file:/dev/./urandom"
+
+  - type: web
+    name: payflow-wallet-ledger
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/wallet-ledger-service/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: "8082"
+      - key: SERVER_PORT
+        value: "8082"
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ISSUER
+        value: payflow-enterprise
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: PAYMENT_SERVICE_URL
+        value: https://payflow-payment.onrender.com
+      - key: DEFAULT_CURRENCY
+        value: INR
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:+UseSerialGC -Xmx220m -Xss512k -XX:MaxMetaspaceSize=140m -Djava.security.egd=file:/dev/./urandom"
+
+  - type: web
+    name: payflow-payment
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/payment-service/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: "8083"
+      - key: SERVER_PORT
+        value: "8083"
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ISSUER
+        value: payflow-enterprise
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: WALLET_LEDGER_SERVICE_URL
+        value: https://payflow-wallet-ledger.onrender.com
+      - key: IDENTITY_SERVICE_URL
+        value: https://payflow-identity-kyc.onrender.com
+      - key: MERCHANT_SERVICE_URL
+        value: https://payflow-merchant.onrender.com
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:+UseSerialGC -Xmx220m -Xss512k -XX:MaxMetaspaceSize=140m -Djava.security.egd=file:/dev/./urandom"
+
+  - type: web
+    name: payflow-merchant
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/merchant-service/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: "8084"
+      - key: SERVER_PORT
+        value: "8084"
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ISSUER
+        value: payflow-enterprise
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: API_KEY_ENV_PREFIX
+        value: pf_live_
+      - key: WALLET_LEDGER_SERVICE_URL
+        value: https://payflow-wallet-ledger.onrender.com
+      - key: IDENTITY_SERVICE_URL
+        value: https://payflow-identity-kyc.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://payflow-payment.onrender.com
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:+UseSerialGC -Xmx220m -Xss512k -XX:MaxMetaspaceSize=140m -Djava.security.egd=file:/dev/./urandom"
+
+  - type: web
+    name: payflow-api-gateway
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/api-gateway/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: "8080"
+      - key: SERVER_PORT
+        value: "8080"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: IDENTITY_SERVICE_URL
+        value: https://payflow-identity-kyc.onrender.com
+      - key: WALLET_LEDGER_SERVICE_URL
+        value: https://payflow-wallet-ledger.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://payflow-payment.onrender.com
+      - key: MERCHANT_SERVICE_URL
+        value: https://payflow-merchant.onrender.com
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:+UseSerialGC -Xmx220m -Xss512k -XX:MaxMetaspaceSize=140m -Djava.security.egd=file:/dev/./urandom"
