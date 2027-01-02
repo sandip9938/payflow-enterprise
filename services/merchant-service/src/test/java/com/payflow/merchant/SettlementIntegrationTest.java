@@ -474,6 +474,102 @@ class SettlementIntegrationTest extends AbstractIntegrationTest {
                 .isFalse();
     }
 
+    @Test
+    void adminListSettlementsEnforcesRbacFiltersByStatusAndCapsSize() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID auditorId = UUID.randomUUID();
+        UUID otherUserId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID settlementSystemId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        when(walletClient.provisionMerchantWallet(any(UUID.class), eq(ownerId), eq("INR")))
+                .thenReturn(merchantWalletId);
+        when(walletClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-M", ownerId, UUID.randomUUID(), "MERCHANT", "INR",
+                new BigDecimal("1000.0000"), "ACTIVE", 0L, now));
+        when(walletClient.getSystemAccount("SYSTEM_SETTLEMENT", "INR")).thenReturn(new AccountSnapshot(
+                settlementSystemId, "PFW-SET", null, null, "SYSTEM_SETTLEMENT", "INR",
+                BigDecimal.ZERO, "ACTIVE", 0L, now));
+        when(walletClient.postJournal(any(JournalPostingPayload.class))).thenAnswer(inv -> {
+            JournalPostingPayload p = inv.getArgument(0);
+            return new JournalPostingResponse(UUID.randomUUID(), p.referenceCode(), p.txType(), p.currency(), now);
+        });
+
+        String userToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER));
+        String merchantToken = mintToken(ownerId, Set.of(RoleName.ROLE_MERCHANT));
+        String otherUserToken = mintToken(otherUserId, Set.of(RoleName.ROLE_USER));
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String auditorToken = mintToken(auditorId, Set.of(RoleName.ROLE_AUDITOR));
+
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessName\":\"Queue Cafe\",\"businessCategory\":\"FOOD\",\"defaultCurrency\":\"INR\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult first = mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-list-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String firstId = objectMapper.readTree(first.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult second = mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-list-002")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":200.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String secondId = objectMapper.readTree(second.getResponse().getContentAsString()).get("id").asText();
+
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + secondId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVED\"}"))
+                .andExpect(status().isOk());
+
+        // Unauthenticated -> 401
+        mockMvc.perform(get("/api/v1/admin/settlements"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+
+        // USER and MERCHANT -> 403
+        for (String token : Set.of(otherUserToken, merchantToken)) {
+            mockMvc.perform(get("/api/v1/admin/settlements")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+        }
+
+        // ADMIN sees both with size capped at 100
+        mockMvc.perform(get("/api/v1/admin/settlements?page=0&size=250")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.totalElements").value(2));
+
+        // AUDITOR filters by REQUESTED
+        mockMvc.perform(get("/api/v1/admin/settlements?status=REQUESTED&page=0&size=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(firstId))
+                .andExpect(jsonPath("$.content[0].status").value("REQUESTED"));
+
+        // Invalid pagination bounds -> 400
+        mockMvc.perform(get("/api/v1/admin/settlements?page=-1&size=10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/settlements?page=0&size=0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+    }
+
     private static String mintToken(UUID userId, Set<RoleName> roles) {
         Instant now = Instant.now();
         SecretKey key = Keys.hmacShaKeyFor(Base64.getDecoder().decode(TEST_JWT_SECRET));

@@ -1,7 +1,8 @@
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { API_CONFIG } from '../../../core/config/api.config';
+import { PagedResponse } from '../../wallet/models/wallet.models';
 import {
   ApiKeyIssuedResponse,
   ApiKeySummaryResponse,
@@ -14,6 +15,8 @@ import {
   RefundResponse,
   RegisterWebhookRequest,
   WebhookCreatedResponse,
+  WebhookDeliveryResponse,
+  WebhookPingResponse,
   WebhookSummaryResponse,
 } from '../models/merchant.models';
 
@@ -68,6 +71,31 @@ export class MerchantService {
     return this.http.post<WebhookCreatedResponse>(
       `${this.baseUrl}/api/v1/merchants/me/webhooks`,
       payload
+    );
+  }
+
+  listWebhookDeliveries(
+    filter: { webhookId?: string; status?: string; page?: number; size?: number } = {}
+  ): Observable<PagedResponse<WebhookDeliveryResponse>> {
+    let params = new HttpParams()
+      .set('page', String(filter.page ?? 0))
+      .set('size', String(filter.size ?? 20));
+    if (filter.webhookId) {
+      params = params.set('webhookId', filter.webhookId);
+    }
+    if (filter.status) {
+      params = params.set('status', filter.status);
+    }
+    return this.http.get<PagedResponse<WebhookDeliveryResponse>>(
+      `${this.baseUrl}/api/v1/merchants/me/webhook-deliveries`,
+      { params }
+    );
+  }
+
+  pingWebhook(webhookId: string): Observable<WebhookPingResponse> {
+    return this.http.post<WebhookPingResponse>(
+      `${this.baseUrl}/api/v1/merchants/me/webhooks/${encodeURIComponent(webhookId)}/ping`,
+      {}
     );
   }
 

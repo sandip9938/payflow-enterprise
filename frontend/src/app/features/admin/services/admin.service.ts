@@ -4,15 +4,18 @@ import { Observable } from 'rxjs';
 import { API_CONFIG } from '../../../core/config/api.config';
 import { AccountSummary, PagedResponse } from '../../wallet/models/wallet.models';
 import {
+  AccountListFilter,
   AdminKycProfileResponse,
   AuditLogFilter,
   AuditLogResponse,
   KycDecisionRequest,
+  KycListFilter,
   ReconciliationReport,
   ResolveRiskAlertRequest,
   RiskAlertFilter,
   RiskAlertResponse,
   SettlementDecisionRequest,
+  SettlementListFilter,
   SettlementResponse,
   UpdateAccountStatusRequest,
 } from '../models/admin.models';
@@ -26,10 +29,36 @@ export class AdminService {
     return this.http.get<ReconciliationReport>(`${this.baseUrl}/api/v1/admin/reconciliation/run`);
   }
 
+  listKycProfiles(filter: KycListFilter = {}): Observable<PagedResponse<AdminKycProfileResponse>> {
+    let params = new HttpParams()
+      .set('page', String(filter.page ?? 0))
+      .set('size', String(filter.size ?? 20));
+    if (filter.status) {
+      params = params.set('status', filter.status);
+    }
+    return this.http.get<PagedResponse<AdminKycProfileResponse>>(
+      `${this.baseUrl}/api/v1/admin/kyc`,
+      { params }
+    );
+  }
+
   decideKyc(profileId: string, payload: KycDecisionRequest): Observable<AdminKycProfileResponse> {
     return this.http.patch<AdminKycProfileResponse>(
       `${this.baseUrl}/api/v1/admin/kyc/${encodeURIComponent(profileId)}/decision`,
       payload
+    );
+  }
+
+  listSettlements(filter: SettlementListFilter = {}): Observable<PagedResponse<SettlementResponse>> {
+    let params = new HttpParams()
+      .set('page', String(filter.page ?? 0))
+      .set('size', String(filter.size ?? 20));
+    if (filter.status) {
+      params = params.set('status', filter.status);
+    }
+    return this.http.get<PagedResponse<SettlementResponse>>(
+      `${this.baseUrl}/api/v1/admin/settlements`,
+      { params }
     );
   }
 
@@ -72,6 +101,25 @@ export class AdminService {
     return this.http.patch<RiskAlertResponse>(
       `${this.baseUrl}/api/v1/admin/risk-alerts/${encodeURIComponent(alertId)}`,
       payload
+    );
+  }
+
+  listAccounts(filter: AccountListFilter = {}): Observable<PagedResponse<AccountSummary>> {
+    let params = new HttpParams()
+      .set('page', String(filter.page ?? 0))
+      .set('size', String(filter.size ?? 20));
+    if (filter.query?.trim()) {
+      params = params.set('query', filter.query.trim());
+    }
+    if (filter.status) {
+      params = params.set('status', filter.status);
+    }
+    if (filter.accountType) {
+      params = params.set('accountType', filter.accountType);
+    }
+    return this.http.get<PagedResponse<AccountSummary>>(
+      `${this.baseUrl}/api/v1/admin/accounts`,
+      { params }
     );
   }
 

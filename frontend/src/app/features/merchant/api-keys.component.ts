@@ -1,9 +1,22 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { toUtcIso } from '../admin/audit-logs.component';
 import { ApiKeySummaryResponse } from './models/merchant.models';
 import { OneTimeSecretModalComponent } from './one-time-secret-modal.component';
 import { MerchantService } from './services/merchant.service';
+
+export function futureIsoValidator(control: AbstractControl): ValidationErrors | null {
+  const iso = toUtcIso(String(control.value ?? ''));
+  if (!iso) {
+    return null;
+  }
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts) || ts <= Date.now()) {
+    return { mustBeFuture: true };
+  }
+  return null;
+}
 
 @Component({
   selector: 'pf-api-keys',
@@ -29,6 +42,13 @@ import { MerchantService } from './services/merchant.service';
             <span class="field-error">Enter a non-empty label (max 120 chars).</span>
           }
         </div>
+        <div class="field">
+          <label for="ak-expires">Expires At (optional, UTC)</label>
+          <input id="ak-expires" type="datetime-local" class="mono" formControlName="expiresAt" />
+          @if (form.controls.expiresAt.touched && form.controls.expiresAt.invalid) {
+            <span class="field-error">Expiry must be in the future.</span>
+          }
+        </div>
         <button type="submit" class="btn btn-primary issue-btn" [disabled]="issuing() || form.invalid">
           {{ issuing() ? 'Generating…' : '+ Generate API Key' }}
         </button>
@@ -45,6 +65,7 @@ import { MerchantService } from './services/merchant.service';
                 <th>Key Prefix</th>
                 <th>Status</th>
                 <th>Last Used</th>
+                <th>Expires</th>
                 <th>Created</th>
                 <th>Action</th>
               </tr>
@@ -64,6 +85,7 @@ import { MerchantService } from './services/merchant.service';
                     </span>
                   </td>
                   <td class="nowrap">{{ key.lastUsedAt || 'Never' }}</td>
+                  <td class="nowrap">{{ key.expiresAt || 'Never' }}</td>
                   <td class="nowrap">{{ key.createdAt }}</td>
                   <td>
                     @if (key.status === 'ACTIVE') {
@@ -234,6 +256,7 @@ export class ApiKeysComponent implements OnInit {
 
   readonly form = this.fb.nonNullable.group({
     label: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(120)]],
+    expiresAt: ['', [futureIsoValidator]],
   });
 
   ngOnInit(): void {
@@ -253,7 +276,14 @@ export class ApiKeysComponent implements OnInit {
       return;
     }
     this.issuing.set(true);
-    this.merchantService.issueApiKey({ label: this.form.getRawValue().label.trim() }).subscribe({
+    const raw = this.form.getRawValue();
+    const expiresAt = toUtcIso(raw.expiresAt);
+    this.merchantService
+      .issueApiKey({
+        label: raw.label.trim(),
+        ...(expiresAt ? { expiresAt } : {}),
+      })
+      .subscribe({
       next: (res) => {
         this.issuing.set(false);
         this.issuedSecret.set(res.apiKey);
@@ -270,7 +300,7 @@ export class ApiKeysComponent implements OnInit {
           },
           ...list,
         ]);
-        this.form.reset({ label: '' });
+        this.form.reset({ label: '', expiresAt: '' });
         this.toast.show('success', 'API Key Generated', 'Save the key from the one-time modal.');
       },
       error: () => this.issuing.set(false),

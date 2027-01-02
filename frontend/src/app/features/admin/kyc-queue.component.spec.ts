@@ -2,27 +2,43 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastService } from '../../core/ui/toast.service';
+import { PagedResponse } from '../wallet/models/wallet.models';
 import { KycQueueComponent } from './kyc-queue.component';
 import { AdminKycProfileResponse } from './models/admin.models';
 import { AdminService } from './services/admin.service';
 
-const KYC_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ROW_A = '11111111-1111-4111-8111-111111111111';
+const ROW_B = '22222222-2222-4222-8222-222222222222';
 
-function makeResponse(overrides: Partial<AdminKycProfileResponse>): AdminKycProfileResponse {
+function makeResponse(id: string, overrides: Partial<AdminKycProfileResponse> = {}): AdminKycProfileResponse {
   return {
-    id: KYC_ID,
+    id,
     userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-    tier: 'TIER_1',
-    status: 'APPROVED',
+    tier: 'TIER_0',
+    status: 'PENDING',
     documentType: 'PASSPORT',
     documentLast4: '4567',
-    verifiedBy: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-    verifiedAt: '2027-01-02T11:00:00Z',
+    verifiedBy: null,
+    verifiedAt: null,
     rejectionReason: null,
     createdAt: '2027-01-01T00:00:00Z',
     updatedAt: '2027-01-02T11:00:00Z',
-    limits: { maxSingleTransaction: 10000, maxDailyTransfer: 50000, maxSingleDeposit: 50000 },
+    limits: { maxSingleTransaction: 1000, maxDailyTransfer: 2000, maxSingleDeposit: 5000 },
     ...overrides,
+  };
+}
+
+function pageOf(content: AdminKycProfileResponse[]): PagedResponse<AdminKycProfileResponse> {
+  return {
+    content,
+    page: 0,
+    size: 20,
+    totalElements: content.length,
+    totalPages: 1,
+    first: true,
+    last: true,
+    hasNext: false,
+    hasPrevious: false,
   };
 }
 
@@ -31,8 +47,9 @@ describe('KycQueueComponent', () => {
 
   it('requires a non-empty rejection reason in modal before calling decideKyc', () => {
     const adminMock = {
+      listKycProfiles: vi.fn(() => of(pageOf([makeResponse(ROW_A)]))),
       decideKyc: vi.fn(() =>
-        of(makeResponse({ status: 'REJECTED', tier: 'TIER_0', rejectionReason: 'Blurry scan' }))
+        of(makeResponse(ROW_A, { status: 'REJECTED', tier: 'TIER_0', rejectionReason: 'Blurry scan' }))
       ),
     };
 
@@ -46,12 +63,10 @@ describe('KycQueueComponent', () => {
 
     const fixture = TestBed.createComponent(KycQueueComponent);
     fixture.componentRef.setInput('isAdmin', true);
-    const component = fixture.componentInstance;
-    component.newProfileId = KYC_ID;
-    component.addSubmission();
     fixture.detectChanges();
 
-    component.openRejectModal(KYC_ID);
+    const component = fixture.componentInstance;
+    component.openRejectModal(ROW_A);
     fixture.detectChanges();
 
     const confirmBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find(
@@ -59,63 +74,30 @@ describe('KycQueueComponent', () => {
     ) as HTMLButtonElement;
     expect(confirmBtn.disabled).toBe(true);
 
-    // Whitespace-only reason remains invalid
     component.rejectReason.set('   ');
     fixture.detectChanges();
     expect(confirmBtn.disabled).toBe(true);
     component.confirmReject();
     expect(adminMock.decideKyc).not.toHaveBeenCalled();
 
-    // Non-empty reason enables confirm and sends trimmed payload
     component.rejectReason.set('  Blurry scan  ');
     fixture.detectChanges();
     expect(confirmBtn.disabled).toBe(false);
     confirmBtn.click();
     fixture.detectChanges();
 
-    expect(adminMock.decideKyc).toHaveBeenCalledWith(KYC_ID, {
+    expect(adminMock.decideKyc).toHaveBeenCalledWith(ROW_A, {
       decision: 'REJECTED',
       rejectionReason: 'Blurry scan',
     });
     expect(component.items()[0].status).toBe('REJECTED');
-    expect(component.items()[0].documentLast4).toBe('4567');
   });
 
-  it('approves KYC submission with selected tier', () => {
+  it('preserves independent approval tier per queued row', () => {
     const adminMock = {
-      decideKyc: vi.fn(() => of(makeResponse({ status: 'APPROVED', tier: 'TIER_2' }))),
-    };
-
-    TestBed.configureTestingModule({
-      imports: [KycQueueComponent],
-      providers: [
-        { provide: AdminService, useValue: adminMock },
-        { provide: ToastService, useValue: { show: vi.fn() } },
-      ],
-    });
-
-    const fixture = TestBed.createComponent(KycQueueComponent);
-    fixture.componentRef.setInput('isAdmin', true);
-    const component = fixture.componentInstance;
-    component.newProfileId = KYC_ID;
-    component.selectedTier = 'TIER_2';
-    component.addSubmission();
-    component.approve(KYC_ID, 'TIER_2');
-    fixture.detectChanges();
-
-    expect(adminMock.decideKyc).toHaveBeenCalledWith(KYC_ID, {
-      decision: 'APPROVED',
-      tier: 'TIER_2',
-    });
-    expect(component.items()[0].tier).toBe('TIER_2');
-  });
-
-  it('preserves each queued row approval tier when dropdown selection changes', () => {
-    const rowA = '11111111-1111-4111-8111-111111111111';
-    const rowB = '22222222-2222-4222-8222-222222222222';
-    const adminMock = {
+      listKycProfiles: vi.fn(() => of(pageOf([makeResponse(ROW_A), makeResponse(ROW_B)]))),
       decideKyc: vi.fn((id: string, body: { tier?: string }) =>
-        of(makeResponse({ id, status: 'APPROVED', tier: (body.tier as 'TIER_1' | 'TIER_2') ?? 'TIER_1' }))
+        of(makeResponse(id, { status: 'APPROVED', tier: (body.tier as 'TIER_1' | 'TIER_2') ?? 'TIER_1' }))
       ),
     };
 
@@ -129,26 +111,15 @@ describe('KycQueueComponent', () => {
 
     const fixture = TestBed.createComponent(KycQueueComponent);
     fixture.componentRef.setInput('isAdmin', true);
-    const component = fixture.componentInstance;
-
-    component.selectedTier = 'TIER_1';
-    component.newProfileId = rowA;
-    component.addSubmission();
-
-    component.selectedTier = 'TIER_2';
-    component.newProfileId = rowB;
-    component.addSubmission();
     fixture.detectChanges();
 
-    // Find Approve button inside rowA's table row and click it
-    const rows = Array.from(fixture.nativeElement.querySelectorAll('tbody tr')) as HTMLTableRowElement[];
-    const trA = rows.find((r) => r.textContent?.includes(rowA))!;
-    expect(trA.textContent).toContain('Approve (TIER_1)');
-    const approveBtnA = trA.querySelector('button.btn-primary') as HTMLButtonElement;
-    approveBtnA.click();
+    const comp = fixture.componentInstance;
+    comp.setTierFor(ROW_A, 'TIER_1');
+    comp.setTierFor(ROW_B, 'TIER_2');
     fixture.detectChanges();
 
-    expect(adminMock.decideKyc).toHaveBeenCalledWith(rowA, {
+    comp.approve(ROW_A);
+    expect(adminMock.decideKyc).toHaveBeenCalledWith(ROW_A, {
       decision: 'APPROVED',
       tier: 'TIER_1',
     });

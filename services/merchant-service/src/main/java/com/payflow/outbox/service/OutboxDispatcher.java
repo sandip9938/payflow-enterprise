@@ -189,6 +189,13 @@ public class OutboxDispatcher {
         if (merchantId == null) {
             return List.of();
         }
+        if ("WEBHOOK_TEST_PING".equals(event.getEventType())) {
+            return webhookEndpointRepository.findById(event.getAggregateId())
+                    .filter(ep -> merchantId.equals(ep.getMerchantId()))
+                    .filter(ep -> ep.getStatus() == WebhookEndpointStatus.ACTIVE)
+                    .map(List::of)
+                    .orElseGet(List::of);
+        }
         return webhookEndpointRepository.findAllByMerchantIdOrderByCreatedAtDescIdDesc(merchantId).stream()
                 .filter(ep -> ep.getStatus() == WebhookEndpointStatus.ACTIVE)
                 .filter(ep -> subscribesTo(ep.getSubscribedEvents(), event.getEventType()))

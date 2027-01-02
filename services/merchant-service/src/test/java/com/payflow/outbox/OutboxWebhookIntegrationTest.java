@@ -509,6 +509,136 @@ class OutboxWebhookIntegrationTest extends AbstractIntegrationTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    void testPingEnqueuesDirectDeliveryAndDeliveryLogFiltersAndMasksSignature() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID otherOwnerId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID otherWalletId = UUID.randomUUID();
+
+        when(walletClient.provisionMerchantWallet(any(UUID.class), eq(ownerId), eq("INR")))
+                .thenReturn(merchantWalletId);
+        when(walletClient.provisionMerchantWallet(any(UUID.class), eq(otherOwnerId), eq("INR")))
+                .thenReturn(otherWalletId);
+
+        String userToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER));
+        String merchantToken = mintToken(ownerId, Set.of(RoleName.ROLE_MERCHANT));
+        String otherUserToken = mintToken(otherOwnerId, Set.of(RoleName.ROLE_USER));
+        String otherMerchantToken = mintToken(otherOwnerId, Set.of(RoleName.ROLE_MERCHANT));
+        String adminToken = mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_ADMIN));
+
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessName\":\"Ping Cafe\",\"businessCategory\":\"FOOD\",\"defaultCurrency\":\"INR\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherUserToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessName\":\"Other Cafe\",\"businessCategory\":\"FOOD\",\"defaultCurrency\":\"INR\"}"))
+                .andExpect(status().isCreated());
+
+        // Endpoint subscribed ONLY to PAYMENT_SUCCEEDED should still receive WEBHOOK_TEST_PING
+        String webhookUrl = "http://127.0.0.1:" + serverPort + "/webhook";
+        MvcResult reg = mockMvc.perform(post("/api/v1/merchants/me/webhooks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"url\":\"" + webhookUrl + "\",\"events\":[\"PAYMENT_SUCCEEDED\"]}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode regJson = objectMapper.readTree(reg.getResponse().getContentAsString());
+        UUID webhookId = UUID.fromString(regJson.get("id").asText());
+        String signingSecret = regJson.get("signingSecret").asText();
+
+        // Disabled endpoint cannot be pinged -> 422
+        MvcResult disabledReg = mockMvc.perform(post("/api/v1/merchants/me/webhooks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"url\":\"" + webhookUrl + "\",\"events\":[\"PAYMENT_SUCCEEDED\"]}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID disabledId = UUID.fromString(
+                objectMapper.readTree(disabledReg.getResponse().getContentAsString()).get("id").asText());
+        jdbcTemplate.update("UPDATE webhook_endpoints SET status = 'DISABLED' WHERE id = ?", disabledId);
+
+        mockMvc.perform(post("/api/v1/merchants/me/webhooks/" + disabledId + "/ping")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("WEBHOOK_DISABLED"));
+
+        // Another merchant gets 404; ADMIN gets 403
+        mockMvc.perform(post("/api/v1/merchants/me/webhooks/" + webhookId + "/ping")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherMerchantToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("WEBHOOK_NOT_FOUND"));
+        mockMvc.perform(post("/api/v1/merchants/me/webhooks/" + webhookId + "/ping")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+        mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        // Active webhook ping returns 202 and dispatches directly
+        mockMvc.perform(post("/api/v1/merchants/me/webhooks/" + webhookId + "/ping")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.webhookEndpointId").value(webhookId.toString()))
+                .andExpect(jsonPath("$.eventType").value("WEBHOOK_TEST_PING"));
+
+        assertThat(outboxDispatcher.dispatchPendingBatch()).isEqualTo(1);
+        assertThat(hitCount.get()).isEqualTo(1);
+        assertThat(receivedEventType.get()).isEqualTo("WEBHOOK_TEST_PING");
+
+        // Second ping fails with 500 -> shows up under RETRY filter
+        responseStatus.set(500);
+        mockMvc.perform(post("/api/v1/merchants/me/webhooks/" + webhookId + "/ping")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isAccepted());
+        assertThat(outboxDispatcher.dispatchPendingBatch()).isEqualTo(1);
+
+        // Delivery log: ALL returns 2 rows with masked signature and no secret leak
+        MvcResult logRes = mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries?webhookId=" + webhookId + "&size=250")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andReturn();
+        String logBody = logRes.getResponse().getContentAsString();
+        assertThat(logBody).doesNotContain(signingSecret);
+        assertThat(logBody).contains("X-PayFlow-Signature: t=").contains(",v1=••••");
+
+        // Filter DELIVERED -> 1 row (200)
+        mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries?status=DELIVERED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].deliveryStatus").value("DELIVERED"))
+                .andExpect(jsonPath("$.content[0].httpStatus").value(200))
+                .andExpect(jsonPath("$.content[0].eventType").value("WEBHOOK_TEST_PING"));
+
+        // Filter RETRY -> 1 row (500)
+        mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries?status=RETRY")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].deliveryStatus").value("RETRY"))
+                .andExpect(jsonPath("$.content[0].httpStatus").value(500));
+
+        // Invalid status filter -> 422
+        mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries?status=BOGUS")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_DELIVERY_STATUS"));
+
+        // Other merchant sees 0 deliveries
+        mockMvc.perform(get("/api/v1/merchants/me/webhook-deliveries")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherMerchantToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
     private static String mintToken(UUID userId, Set<RoleName> roles) {
         Instant now = Instant.now();
         SecretKey key = Keys.hmacShaKeyFor(Base64.getDecoder().decode(TEST_JWT_SECRET));

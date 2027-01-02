@@ -4,6 +4,7 @@ import com.payflow.common.exception.ConflictException;
 import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.exception.ResourceNotFoundException;
+import com.payflow.common.web.PagedResponse;
 import com.payflow.identity.domain.User;
 import com.payflow.identity.repository.UserRepository;
 import com.payflow.kyc.api.AdminKycProfileResponse;
@@ -26,6 +27,8 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -141,6 +144,20 @@ public class KycService {
                             kycLimitProperties.forTier(KycTier.TIER_0)
                     );
                 });
+    }
+
+    /**
+     * Lists KYC profiles for Admin/Auditor review, optionally filtered by status,
+     * returning masked {@code documentType} + {@code documentLast4} metadata only.
+     */
+    @Transactional(readOnly = true)
+    public PagedResponse<AdminKycProfileResponse> listKycProfiles(KycStatus status, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        Page<KycProfile> result = kycProfileRepository.findByOptionalStatus(
+                status, PageRequest.of(safePage, safeSize));
+        return PagedResponse.from(result.map(
+                profile -> AdminKycProfileResponse.from(profile, kycLimitProperties.forTier(profile.getTier()))));
     }
 
     /**
