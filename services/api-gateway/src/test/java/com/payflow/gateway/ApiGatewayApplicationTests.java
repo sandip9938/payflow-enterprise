@@ -69,4 +69,15 @@ class ApiGatewayApplicationTests {
                 .expectBody()
                 .jsonPath("$.status").isEqualTo("UP");
     }
+
+    @Test
+    void corsPreflightAllowsBareLocalhostOrigin() {
+        webTestClient.options()
+                .uri("/api/v1/auth/login")
+                .header("Origin", "http://localhost")
+                .header("Access-Control-Request-Method", "POST")
+                .exchange()
+                .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost")
+                .expectHeader().valueEquals("Access-Control-Allow-Credentials", "true");
+    }
 }

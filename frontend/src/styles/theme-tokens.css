@@ -1,0 +1,105 @@
+/* PayFlow Enterprise Design System Tokens
+ * Dark:  Obsidian Aurora
+ * Light: Porcelain Glass
+ */
+
+:root,
+[data-theme='dark'] {
+  --bg-canvas: #070a12;
+  --bg-elevated: rgba(15, 22, 38, 0.72);
+  --bg-surface: rgba(17, 25, 43, 0.62);
+  --bg-surface-strong: rgba(20, 29, 50, 0.88);
+  --bg-input: rgba(8, 13, 24, 0.78);
+  --bg-hover: rgba(124, 156, 255, 0.1);
+
+  --aurora-1: rgba(99, 102, 241, 0.24);
+  --aurora-2: rgba(16, 185, 129, 0.16);
+  --aurora-3: rgba(56, 189, 248, 0.14);
+  --dot-color: rgba(148, 163, 184, 0.14);
+
+  --glass-border: rgba(148, 163, 184, 0.16);
+  --glass-border-strong: rgba(148, 163, 184, 0.28);
+  --glass-blur: blur(18px);
+  --shadow-soft: 0 18px 48px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 10px 30px rgba(0, 0, 0, 0.38);
+
+  --text-primary: #eef2ff;
+  --text-secondary: #a7b4d1;
+  --text-muted: #7282a4;
+
+  --accent-primary: #818cf8;
+  --accent-secondary: #2dd4bf;
+  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #2dd4bf 100%);
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --accent-contrast: #060912;
+
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-fg: #6ee7b7;
+  --status-success-border: rgba(16, 185, 129, 0.35);
+
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-warn-fg: #fcd34d;
+  --status-warn-border: rgba(245, 158, 11, 0.35);
+
+  --status-error-bg: rgba(244, 63, 94, 0.14);
+  --status-error-fg: #fda4af;
+  --status-error-border: rgba(244, 63, 94, 0.38);
+
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-fg: #7dd3fc;
+  --status-info-border: rgba(56, 189, 248, 0.35);
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+}
+
+[data-theme='light'] {
+  --bg-canvas: #f4f7fb;
+  --bg-elevated: rgba(255, 255, 255, 0.78);
+  --bg-surface: rgba(255, 255, 255, 0.68);
+  --bg-surface-strong: rgba(255, 255, 255, 0.94);
+  --bg-input: rgba(248, 250, 252, 0.92);
+  --bg-hover: rgba(79, 70, 229, 0.07);
+
+  --aurora-1: rgba(99, 102, 241, 0.13);
+  --aurora-2: rgba(20, 184, 166, 0.11);
+  --aurora-3: rgba(14, 165, 233, 0.11);
+  --dot-color: rgba(100, 116, 139, 0.16);
+
+  --glass-border: rgba(15, 23, 42, 0.1);
+  --glass-border-strong: rgba(15, 23, 42, 0.18);
+  --glass-blur: blur(18px);
+  --shadow-soft: 0 18px 42px rgba(15, 23, 42, 0.09);
+  --shadow-float: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --accent-primary: #4f46e5;
+  --accent-secondary: #0d9488;
+  --accent-gradient: linear-gradient(135deg, #4f46e5 0%, #0d9488 100%);
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-contrast: #ffffff;
+
+  --status-success-bg: rgba(16, 185, 129, 0.12);
+  --status-success-fg: #047857;
+  --status-success-border: rgba(16, 185, 129, 0.32);
+
+  --status-warn-bg: rgba(245, 158, 11, 0.13);
+  --status-warn-fg: #b45309;
+  --status-warn-border: rgba(245, 158, 11, 0.32);
+
+  --status-error-bg: rgba(225, 29, 72, 0.09);
+  --status-error-fg: #be123c;
+  --status-error-border: rgba(225, 29, 72, 0.3);
+
+  --status-info-bg: rgba(14, 165, 233, 0.1);
+  --status-info-fg: #0369a1;
+  --status-info-border: rgba(14, 165, 233, 0.3);
+}
