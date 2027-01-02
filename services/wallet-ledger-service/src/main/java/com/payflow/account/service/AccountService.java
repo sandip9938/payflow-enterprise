@@ -8,8 +8,10 @@ import com.payflow.account.security.RoleName;
 import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.ResourceNotFoundException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -42,6 +44,8 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final AccountNumberGenerator accountNumberGenerator;
     private final AccountProvisioningProperties provisioningProperties;
+    private final AccountAuditClient auditClient;
+    private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewWriteTemplate;
     private final TransactionTemplate requiresNewReadTemplate;
 
@@ -49,6 +53,7 @@ public class AccountService {
             AccountRepository accountRepository,
             AccountNumberGenerator accountNumberGenerator,
             AccountProvisioningProperties provisioningProperties,
+            AccountAuditClient auditClient,
             PlatformTransactionManager transactionManager
     ) {
         this.accountRepository = Objects.requireNonNull(accountRepository, "accountRepository must not be null");
@@ -56,8 +61,10 @@ public class AccountService {
                 accountNumberGenerator, "accountNumberGenerator must not be null");
         this.provisioningProperties = Objects.requireNonNull(
                 provisioningProperties, "provisioningProperties must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
         Objects.requireNonNull(transactionManager, "transactionManager must not be null");
 
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewWriteTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewWriteTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
@@ -196,7 +203,6 @@ public class AccountService {
      * for forward compatibility, intentionally omitted from application logs for free-text/PII
      * hygiene, and will be persisted to immutable {@code audit_logs} in Issue #25.</p>
      */
-    @Transactional
     public Account updateAccountStatus(
             UUID accountId,
             UUID adminUserId,
@@ -207,28 +213,52 @@ public class AccountService {
         Objects.requireNonNull(adminUserId, "adminUserId must not be null");
         Objects.requireNonNull(targetStatus, "targetStatus must not be null");
 
-        Account account = accountRepository.findByIdForUpdate(accountId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "ACCOUNT_NOT_FOUND",
-                        "Account " + accountId + " was not found."
-                ));
+        StatusChangeResult result = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            Account account = accountRepository.findByIdForUpdate(accountId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "ACCOUNT_NOT_FOUND",
+                            "Account " + accountId + " was not found."
+                    ));
 
-        if (account.isSystemAccount()) {
-            throw new BusinessRuleException(
-                    "SYSTEM_ACCOUNT_IMMUTABLE_STATUS",
-                    "System Account Status Immutable",
-                    "Platform system accounts cannot be frozen or closed."
-            );
-        }
+            if (account.isSystemAccount()) {
+                throw new BusinessRuleException(
+                        "SYSTEM_ACCOUNT_IMMUTABLE_STATUS",
+                        "System Account Status Immutable",
+                        "Platform system accounts cannot be frozen or closed."
+                );
+            }
 
-        AccountStatus previousStatus = account.getStatus();
-        account.updateStatus(targetStatus);
-        Account saved = accountRepository.saveAndFlush(account);
+            AccountStatus previousStatus = account.getStatus();
+            account.updateStatus(targetStatus);
+            Account saved = accountRepository.saveAndFlush(account);
+            return new StatusChangeResult(saved, previousStatus);
+        }));
 
+        // Forward audit event strictly outside the DB transaction so no connection is held across HTTP I/O.
+        Account saved = result.saved();
         boolean hasReason = reason != null && !reason.isBlank();
+        Map<String, Object> auditMetadata = new LinkedHashMap<>();
+        auditMetadata.put("accountNumber", saved.getAccountNumber());
+        auditMetadata.put("fromStatus", result.previousStatus().name());
+        auditMetadata.put("toStatus", saved.getStatus().name());
+        auditMetadata.put("version", saved.getVersion());
+        if (hasReason) {
+            auditMetadata.put("reason", reason.trim());
+        }
+        auditClient.record(
+                adminUserId,
+                "ROLE_ADMIN",
+                "ACCOUNT_STATUS_UPDATED",
+                "ACCOUNT",
+                saved.getId(),
+                auditMetadata
+        );
         log.info("Updated account status [accountId={}, adminUserId={}, fromStatus={}, toStatus={}, version={}, hasReason={}]",
-                saved.getId(), adminUserId, previousStatus, saved.getStatus(), saved.getVersion(), hasReason);
+                saved.getId(), adminUserId, result.previousStatus(), saved.getStatus(), saved.getVersion(), hasReason);
         return saved;
+    }
+
+    private record StatusChangeResult(Account saved, AccountStatus previousStatus) {
     }
 
     /**

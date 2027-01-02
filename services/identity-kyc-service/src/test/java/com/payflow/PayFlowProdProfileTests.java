@@ -25,6 +25,7 @@ class PayFlowProdProfileTests extends AbstractIntegrationTest {
     static void registerProdTestSecrets(DynamicPropertyRegistry registry) {
         registry.add("JWT_SECRET", () -> "cGF5Zmxvdy10ZXN0LW9ubHktand0LXNlY3JldC1rZXktbm90LWZvci1wcm9kIQ==");
         registry.add("WALLET_LEDGER_SERVICE_URL", () -> "http://127.0.0.1:8082");
+        registry.add("PAYMENT_SERVICE_URL", () -> "http://127.0.0.1:8083");
         registry.add("INTERNAL_SERVICE_TOKEN", () -> "payflow-test-only-internal-service-token");
     }
 

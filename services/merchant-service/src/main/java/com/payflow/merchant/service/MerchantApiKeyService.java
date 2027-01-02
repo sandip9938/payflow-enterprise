@@ -10,6 +10,7 @@ import com.payflow.merchant.config.MerchantProperties;
 import com.payflow.merchant.domain.Merchant;
 import com.payflow.merchant.domain.MerchantApiKey;
 import com.payflow.merchant.domain.MerchantStatus;
+import com.payflow.merchant.integration.MerchantAuditClient;
 import com.payflow.merchant.repository.MerchantApiKeyRepository;
 import com.payflow.merchant.repository.MerchantRepository;
 import com.payflow.merchant.security.MerchantApiKeyPrincipal;
@@ -20,14 +21,18 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Issues, revokes, lists, and authenticates SHA-256 hashed merchant S2S API keys.
@@ -47,18 +52,25 @@ public class MerchantApiKeyService {
     private final MerchantRepository merchantRepository;
     private final MerchantApiKeyRepository apiKeyRepository;
     private final MerchantProperties merchantProperties;
+    private final MerchantAuditClient auditClient;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public MerchantApiKeyService(
             MerchantRepository merchantRepository,
             MerchantApiKeyRepository apiKeyRepository,
             MerchantProperties merchantProperties,
-            Clock clock
+            MerchantAuditClient auditClient,
+            Clock clock,
+            PlatformTransactionManager transactionManager
     ) {
         this.merchantRepository = Objects.requireNonNull(merchantRepository, "merchantRepository must not be null");
         this.apiKeyRepository = Objects.requireNonNull(apiKeyRepository, "apiKeyRepository must not be null");
         this.merchantProperties = Objects.requireNonNull(merchantProperties, "merchantProperties must not be null");
+        this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.transactionTemplate = new TransactionTemplate(
+                Objects.requireNonNull(transactionManager, "transactionManager must not be null"));
     }
 
     @Transactional
@@ -112,24 +124,43 @@ public class MerchantApiKeyService {
                 .toList();
     }
 
-    @Transactional
     public void revokeKey(UUID ownerUserId, UUID keyId) {
         Objects.requireNonNull(ownerUserId, "ownerUserId must not be null");
         Objects.requireNonNull(keyId, "keyId must not be null");
-        Merchant merchant = merchantRepository.findByOwnerUserId(ownerUserId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "MERCHANT_NOT_FOUND",
-                        "No merchant profile found for the current user."
-                ));
-        MerchantApiKey key = apiKeyRepository.findByIdAndMerchantId(keyId, merchant.getId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "API_KEY_NOT_FOUND",
-                        "API key " + keyId + " was not found."
-                ));
-        key.revoke();
-        apiKeyRepository.saveAndFlush(key);
+
+        RevokedKeyInfo revoked = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            Merchant merchant = merchantRepository.findByOwnerUserId(ownerUserId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "MERCHANT_NOT_FOUND",
+                            "No merchant profile found for the current user."
+                    ));
+            MerchantApiKey key = apiKeyRepository.findByIdAndMerchantId(keyId, merchant.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "API_KEY_NOT_FOUND",
+                            "API key " + keyId + " was not found."
+                    ));
+            key.revoke();
+            apiKeyRepository.saveAndFlush(key);
+            return new RevokedKeyInfo(merchant.getId(), key.getId(), key.getKeyPrefix());
+        }));
+
+        // Forward audit event strictly outside the DB transaction so no connection is held across HTTP I/O.
+        Map<String, Object> auditMetadata = new LinkedHashMap<>();
+        auditMetadata.put("merchantId", revoked.merchantId().toString());
+        auditMetadata.put("keyPrefix", revoked.keyPrefix());
+        auditClient.record(
+                ownerUserId,
+                "ROLE_MERCHANT",
+                "API_KEY_REVOKED",
+                "MERCHANT_API_KEY",
+                revoked.keyId(),
+                auditMetadata
+        );
         log.info("Revoked merchant API key [keyId={}, merchantId={}, keyPrefix={}]",
-                key.getId(), merchant.getId(), key.getKeyPrefix());
+                revoked.keyId(), revoked.merchantId(), revoked.keyPrefix());
+    }
+
+    private record RevokedKeyInfo(UUID merchantId, UUID keyId, String keyPrefix) {
     }
 
     @Transactional

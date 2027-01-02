@@ -40,6 +40,7 @@ services:
       # Local development default only; override via JWT_SECRET outside local dev.
       JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
       WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-payflow-dev-only-internal-service-token}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
 
@@ -64,6 +65,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
       # Local development default only; override via INTERNAL_SERVICE_TOKEN outside local dev.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-payflow-dev-only-internal-service-token}
+      PAYMENT_SERVICE_URL: http://payment-service:8083
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
 
   payment-service:

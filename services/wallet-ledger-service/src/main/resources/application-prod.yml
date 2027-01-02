@@ -39,3 +39,5 @@ payflow:
       issuer: ${JWT_ISSUER:payflow-enterprise}
   internal:
     service-token: ${INTERNAL_SERVICE_TOKEN}
+  audit:
+    payment-base-url: ${PAYMENT_SERVICE_URL}

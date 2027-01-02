@@ -65,3 +65,6 @@ payflow:
     default-currency: ${DEFAULT_CURRENCY:INR}
     connect-timeout: ${WALLET_LEDGER_CONNECT_TIMEOUT:PT2S}
     read-timeout: ${WALLET_LEDGER_READ_TIMEOUT:PT5S}
+  audit:
+    enabled: ${AUDIT_FORWARDING_ENABLED:true}
+    payment-base-url: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}

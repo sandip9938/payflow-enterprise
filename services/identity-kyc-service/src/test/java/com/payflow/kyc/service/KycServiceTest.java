@@ -3,6 +3,8 @@ package com.payflow.kyc.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +39,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class KycServiceTest {
@@ -56,11 +62,15 @@ class KycServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private KycAuditClient auditClient;
+
     private KycService kycService;
 
     @BeforeEach
     void setUp() {
-        kycService = new KycService(kycProfileRepository, userRepository, LIMITS, FIXED_CLOCK);
+        kycService = new KycService(
+                kycProfileRepository, userRepository, LIMITS, FIXED_CLOCK, auditClient, new NoOpTransactionManager());
     }
 
     @Test
@@ -216,6 +226,8 @@ class KycServiceTest {
         assertThat(response.verifiedAt()).isEqualTo(FIXED_NOW);
         assertThat(response.rejectionReason()).isNull();
         assertThat(response.limits().maxSingleTransaction()).isEqualByComparingTo("25000.0000");
+        verify(auditClient).record(
+                eq(adminId), eq("ROLE_ADMIN"), eq("KYC_DECISION_RECORDED"), eq("KYC_PROFILE"), eq(kycId), anyMap());
 
         // Second pending profile explicitly upgraded to TIER_2
         KycProfile secondPending = new KycProfile(user, KycDocumentType.TAX_ID, "9999");
@@ -254,6 +266,8 @@ class KycServiceTest {
         assertThat(response.verifiedAt()).isEqualTo(FIXED_NOW);
         assertThat(response.rejectionReason()).isEqualTo("ID blurry");
         assertThat(response.limits().maxSingleTransaction()).isEqualByComparingTo("1000.0000");
+        verify(auditClient).record(
+                eq(adminId), eq("ROLE_ADMIN"), eq("KYC_DECISION_RECORDED"), eq("KYC_PROFILE"), eq(kycId), anyMap());
     }
 
     @Test
@@ -302,5 +316,20 @@ class KycServiceTest {
         User user = new User(email, "$2a$12$hash", "Test User");
         ReflectionTestUtils.setField(user, "id", id);
         return user;
+    }
+
+    private static final class NoOpTransactionManager implements PlatformTransactionManager {
+        @Override
+        public TransactionStatus getTransaction(TransactionDefinition definition) {
+            return new SimpleTransactionStatus();
+        }
+
+        @Override
+        public void commit(TransactionStatus status) {
+        }
+
+        @Override
+        public void rollback(TransactionStatus status) {
+        }
     }
 }
