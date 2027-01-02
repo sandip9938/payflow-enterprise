@@ -20,6 +20,10 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query("SELECT a FROM Account a WHERE a.id = :id")
     Optional<Account> findByIdForUpdate(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Account a WHERE a.id IN :ids ORDER BY a.id ASC")
+    List<Account> findAllByIdInOrderByIdAscForUpdate(@Param("ids") List<UUID> ids);
+
     Optional<Account> findByAccountNumber(String accountNumber);
 
     Optional<Account> findByOwnerUserIdAndAccountTypeAndCurrency(
