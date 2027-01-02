@@ -115,3 +115,28 @@ export interface MerchantSettlementResponse {
   createdAt: string;
   updatedAt: string;
 }
+
+export type DeliveryLogStatus = 'DELIVERED' | 'RETRY' | 'FAILED_PERMANENT';
+
+export interface WebhookDeliveryResponse {
+  id: string;
+  outboxEventId: string;
+  webhookEndpointId: string;
+  endpointUrl: string;
+  eventType: string;
+  attemptNumber: number;
+  httpStatus: number | null;
+  responseSnippet: string | null;
+  deliveryStatus: DeliveryLogStatus;
+  outboxStatus: string;
+  nextAttemptAt: string | null;
+  maskedSignature: string;
+  deliveredAt: string;
+}
+
+export interface WebhookPingResponse {
+  eventId: string;
+  webhookEndpointId: string;
+  eventType: string;
+  queuedAt: string;
+}

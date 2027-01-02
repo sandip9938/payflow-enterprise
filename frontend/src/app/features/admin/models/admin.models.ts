@@ -154,3 +154,23 @@ export interface AuditLogFilter {
   page?: number;
   size?: number;
 }
+
+export interface KycListFilter {
+  status?: KycStatus | '';
+  page?: number;
+  size?: number;
+}
+
+export interface SettlementListFilter {
+  status?: SettlementStatus | '';
+  page?: number;
+  size?: number;
+}
+
+export interface AccountListFilter {
+  query?: string;
+  status?: 'ACTIVE' | 'FROZEN' | 'CLOSED' | '';
+  accountType?: string;
+  page?: number;
+  size?: number;
+}

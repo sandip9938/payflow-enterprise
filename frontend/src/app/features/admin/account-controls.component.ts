@@ -1,10 +1,8 @@
-import { Component, Input, inject, signal } from '@angular/core';
+import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
-import { AccountStatus, AccountSummary } from '../wallet/models/wallet.models';
+import { AccountStatus, AccountSummary, PagedResponse } from '../wallet/models/wallet.models';
 import { AdminService } from './services/admin.service';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Component({
   selector: 'pf-account-controls',
@@ -15,9 +13,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       <div class="card-head">
         <div>
           <span class="pill mono">ACCOUNT GOVERNANCE</span>
-          <h3>Account Lookup &amp; Freeze / Unfreeze</h3>
+          <h3>Account Search &amp; Freeze / Unfreeze</h3>
           <p class="muted subtitle">
-            Inspect any wallet via <code class="mono">GET /api/v1/accounts/&#123;id&#125;</code>. Only <code class="mono">ROLE_ADMIN</code> may transition status to <code class="mono">ACTIVE</code>, <code class="mono">FROZEN</code>, or <code class="mono">CLOSED</code>.
+            Search wallets (<code class="mono">GET /api/v1/admin/accounts</code>) by account number or owner/account UUID. Only <code class="mono">ROLE_ADMIN</code> may mutate status.
           </p>
         </div>
         @if (!isAdmin) {
@@ -25,24 +23,97 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
         }
       </div>
 
-      <form class="lookup-row" (ngSubmit)="lookup()">
+      <form class="lookup-row" (ngSubmit)="load(0)">
         <div class="field grow">
-          <label for="acct-lookup-id">Wallet Account UUID</label>
+          <label for="acct-search-query">Account Number or UUID</label>
           <input
-            id="acct-lookup-id"
-            name="accountId"
+            id="acct-search-query"
+            name="query"
             type="text"
             class="mono"
-            [(ngModel)]="accountIdInput"
-            placeholder="00000000-0000-0000-0000-000000000000"
+            [(ngModel)]="searchQuery"
+            placeholder="PFW-P-... or UUID"
           />
         </div>
+        <div class="field">
+          <label for="acct-status-filter">Status</label>
+          <select id="acct-status-filter" name="status" [(ngModel)]="statusFilter">
+            <option value="">All Statuses</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="FROZEN">FROZEN</option>
+            <option value="CLOSED">CLOSED</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="acct-type-filter">Type</label>
+          <select id="acct-type-filter" name="accountType" [(ngModel)]="typeFilter">
+            <option value="">All Types</option>
+            <option value="PERSONAL">PERSONAL</option>
+            <option value="MERCHANT">MERCHANT</option>
+            <option value="SYSTEM_CLEARING">SYSTEM_CLEARING</option>
+            <option value="SYSTEM_FEE_REVENUE">SYSTEM_FEE_REVENUE</option>
+            <option value="SYSTEM_SETTLEMENT">SYSTEM_SETTLEMENT</option>
+          </select>
+        </div>
         <button type="submit" class="btn btn-primary lookup-btn" [disabled]="loading()">
-          {{ loading() ? 'Looking up…' : 'Inspect Account' }}
+          {{ loading() ? 'Searching…' : 'Search' }}
         </button>
       </form>
-      @if (inputError()) {
-        <span class="field-error">{{ inputError() }}</span>
+
+      @if (accounts().length > 0) {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Account Number</th>
+                <th>Type</th>
+                <th class="num">Balance</th>
+                <th>Status</th>
+                <th>Owner</th>
+              </tr>
+            </thead>
+            <tbody class="mono">
+              @for (item of accounts(); track item.id) {
+                <tr
+                  class="clickable-row"
+                  [class.selected-row]="account()?.id === item.id"
+                  (click)="selectAccount(item)"
+                >
+                  <td><strong>{{ item.accountNumber }}</strong></td>
+                  <td>{{ item.accountType }}</td>
+                  <td class="num">{{ item.currency }} {{ item.balance }}</td>
+                  <td>
+                    <span
+                      class="pill"
+                      [class.pill-success]="item.status === 'ACTIVE'"
+                      [class.pill-warn]="item.status === 'FROZEN'"
+                      [class.pill-error]="item.status === 'CLOSED'"
+                    >
+                      {{ item.status }}
+                    </span>
+                  </td>
+                  <td class="break">{{ item.ownerUserId || 'SYSTEM' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (pageMeta(); as p) {
+          <div class="pager mono">
+            <span class="subtle small">Page {{ p.page + 1 }} of {{ p.totalPages || 1 }} · {{ p.totalElements }} accounts</span>
+            <div class="pager-btns">
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasPrevious || loading()" (click)="load(p.page - 1)">
+                ← Prev
+              </button>
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasNext || loading()" (click)="load(p.page + 1)">
+                Next →
+              </button>
+            </div>
+          </div>
+        }
+      } @else if (!loading()) {
+        <p class="muted empty">No accounts match the current search filter.</p>
       }
 
       @if (account(); as acct) {
@@ -112,8 +183,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
             <p class="readonly-note mono">Read-only Auditor mode: status mutation controls are hidden.</p>
           }
         </div>
-      } @else {
-        <p class="muted empty">Enter a wallet account UUID to inspect its balance, owner, and operational status.</p>
       }
     </section>
 
@@ -182,18 +251,58 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       max-width: 62ch;
     }
     .lookup-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
+      display: grid;
+      grid-template-columns: minmax(200px, 1.4fr) repeat(2, minmax(140px, 0.8fr)) auto;
       gap: 0.65rem;
-    }
-    .grow {
-      flex: 1;
-      min-width: 240px;
+      align-items: end;
     }
     .lookup-btn {
       white-space: nowrap;
       height: 41px;
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.76rem;
+    }
+    th,
+    td {
+      text-align: left;
+      padding: 0.58rem 0.65rem;
+      border-bottom: 1px solid var(--glass-border);
+    }
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .num {
+      text-align: right;
+      white-space: nowrap;
+    }
+    .clickable-row {
+      cursor: pointer;
+    }
+    .clickable-row:hover,
+    .selected-row {
+      background: var(--bg-hover);
+    }
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .pager-btns {
+      display: flex;
+      gap: 0.4rem;
+    }
+    .xs-btn {
+      padding: 0.28rem 0.56rem;
+      font-size: 0.7rem;
     }
     .acct-panel {
       padding: 1.1rem 1.2rem;
@@ -288,41 +397,57 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       justify-content: flex-end;
       gap: 0.6rem;
     }
+    @media (max-width: 820px) {
+      .lookup-row {
+        grid-template-columns: 1fr;
+      }
+    }
   `,
 })
-export class AccountControlsComponent {
+export class AccountControlsComponent implements OnInit {
   @Input() isAdmin = false;
 
   private readonly adminService = inject(AdminService);
   private readonly toast = inject(ToastService);
 
-  accountIdInput = '';
+  searchQuery = '';
+  statusFilter: AccountStatus | '' = '';
+  typeFilter = '';
   statusReason = '';
 
   readonly loading = signal(false);
   readonly updating = signal(false);
-  readonly inputError = signal<string | null>(null);
+  readonly accounts = signal<AccountSummary[]>([]);
+  readonly pageMeta = signal<PagedResponse<AccountSummary> | null>(null);
   readonly account = signal<AccountSummary | null>(null);
   readonly confirmingStatus = signal<AccountStatus | null>(null);
 
-  lookup(): void {
-    this.inputError.set(null);
-    const id = this.accountIdInput.trim();
-    if (!UUID_PATTERN.test(id)) {
-      this.inputError.set('Enter a valid wallet account UUID.');
-      return;
-    }
+  ngOnInit(): void {
+    this.load(0);
+  }
+
+  load(page: number): void {
     this.loading.set(true);
-    this.adminService.getAccount(id).subscribe({
-      next: (acct) => {
-        this.loading.set(false);
-        this.account.set(acct);
-      },
-      error: () => {
-        this.loading.set(false);
-        this.account.set(null);
-      },
-    });
+    this.adminService
+      .listAccounts({
+        query: this.searchQuery,
+        status: this.statusFilter,
+        accountType: this.typeFilter,
+        page,
+        size: 10,
+      })
+      .subscribe({
+        next: (res) => {
+          this.loading.set(false);
+          this.accounts.set(res.content);
+          this.pageMeta.set(res);
+        },
+        error: () => this.loading.set(false),
+      });
+  }
+
+  selectAccount(acct: AccountSummary): void {
+    this.account.set(acct);
   }
 
   requestStatusChange(status: AccountStatus): void {
@@ -353,6 +478,7 @@ export class AccountControlsComponent {
         next: (updated) => {
           this.updating.set(false);
           this.account.set(updated);
+          this.accounts.update((list) => list.map((a) => (a.id === updated.id ? updated : a)));
           this.statusReason = '';
           this.confirmingStatus.set(null);
           this.toast.show('success', 'Account Updated', `${updated.accountNumber} is now ${updated.status}.`);

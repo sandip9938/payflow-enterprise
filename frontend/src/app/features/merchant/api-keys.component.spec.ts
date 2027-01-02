@@ -101,4 +101,38 @@ describe('ApiKeysComponent', () => {
     expect(fixture.componentInstance.keys()[0].status).toBe('REVOKED');
     expect(fixture.nativeElement.textContent).toContain('REVOKED');
   });
+
+  it('validates expiresAt must be in the future and forwards UTC ISO value', () => {
+    const issueApiKey = vi.fn(() => of({ ...ISSUED, expiresAt: '2030-01-01T12:00:00Z' }));
+    TestBed.configureTestingModule({
+      imports: [ApiKeysComponent],
+      providers: [
+        {
+          provide: MerchantService,
+          useValue: { listApiKeys: vi.fn(() => of([])), issueApiKey, revokeApiKey: vi.fn() },
+        },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(ApiKeysComponent);
+    const comp = fixture.componentInstance;
+    fixture.detectChanges();
+
+    comp.form.controls.label.setValue('Expiring Key');
+    comp.form.controls.expiresAt.setValue('2020-01-01T00:00');
+    comp.form.controls.expiresAt.markAsDirty();
+    fixture.detectChanges();
+    expect(comp.form.controls.expiresAt.invalid).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Expiry must be in the future.');
+
+    comp.form.controls.expiresAt.setValue('2030-01-01T12:00');
+    expect(comp.form.valid).toBe(true);
+
+    comp.issue();
+    expect(issueApiKey).toHaveBeenCalledWith({
+      label: 'Expiring Key',
+      expiresAt: '2030-01-01T12:00:00Z',
+    });
+  });
 });

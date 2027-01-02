@@ -285,6 +285,62 @@ class AdminKycFlowIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    @Test
+    void listKycProfilesEnforcesRbacFiltersByStatusCapsSizeAndMasksDocumentNumber() throws Exception {
+        TestUser pendingUser = registerUser("list.pending@payflow.dev");
+        TestUser approvedUser = registerUser("list.approved@payflow.dev");
+        TestUser admin = registerUserWithRole("list.admin@payflow.dev", RoleName.ROLE_ADMIN, false);
+        TestUser auditor = registerUserWithRole("list.auditor@payflow.dev", RoleName.ROLE_AUDITOR, false);
+
+        String pendingId = submitKyc(pendingUser.accessToken(), "PASSPORT", "P-9876-5432");
+        String approvedId = submitKyc(approvedUser.accessToken(), "NATIONAL_ID", "1122-3344-5566");
+
+        mockMvc.perform(patch("/api/v1/admin/kyc/" + approvedId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("decision", "APPROVED", "tier", "TIER_1"))))
+                .andExpect(status().isOk());
+
+        // Unauthenticated -> 401
+        mockMvc.perform(get("/api/v1/admin/kyc"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+
+        // Regular USER -> 403
+        mockMvc.perform(get("/api/v1/admin/kyc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + pendingUser.accessToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        // ADMIN sees both records with masked documentLast4 only
+        MvcResult allRes = mockMvc.perform(get("/api/v1/admin/kyc?page=0&size=250")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.size").value(100))
+                .andReturn();
+        String allBody = allRes.getResponse().getContentAsString();
+        assertThat(allBody).doesNotContain("P-9876-5432").doesNotContain("1122-3344-5566");
+
+        // AUDITOR can filter by PENDING status
+        mockMvc.perform(get("/api/v1/admin/kyc?status=PENDING&page=0&size=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditor.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(pendingId))
+                .andExpect(jsonPath("$.content[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.content[0].documentType").value("PASSPORT"))
+                .andExpect(jsonPath("$.content[0].documentLast4").value("5432"));
+
+        // Invalid pagination bounds -> 400
+        mockMvc.perform(get("/api/v1/admin/kyc?page=-1&size=10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.accessToken()))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/kyc?page=0&size=0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.accessToken()))
+                .andExpect(status().isBadRequest());
+    }
+
     private int decideConcurrently(
             String accessToken,
             String kycId,

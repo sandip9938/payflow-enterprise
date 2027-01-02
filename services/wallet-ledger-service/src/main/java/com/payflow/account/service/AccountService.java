@@ -8,6 +8,7 @@ import com.payflow.account.security.RoleName;
 import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.ResourceNotFoundException;
+import com.payflow.common.web.PagedResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +20,8 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -162,6 +165,39 @@ public class AccountService {
     public List<Account> listAccountsForUser(UUID callerUserId) {
         Objects.requireNonNull(callerUserId, "callerUserId must not be null");
         return accountRepository.findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(callerUserId);
+    }
+
+    /**
+     * Searches wallet and system accounts for Admin/Auditor inspection.
+     * Accepts a partial account number substring or an exact account/owner UUID.
+     */
+    @Transactional(readOnly = true)
+    public PagedResponse<Account> listAccountsForAdmin(
+            String query,
+            AccountStatus status,
+            AccountType accountType,
+            int page,
+            int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        String trimmed = (query == null || query.isBlank()) ? null : query.trim();
+        UUID queryUuid = null;
+        String searchPattern = null;
+        if (trimmed != null) {
+            try {
+                queryUuid = UUID.fromString(trimmed);
+            } catch (IllegalArgumentException ignored) {
+                String escaped = trimmed.toLowerCase(Locale.ROOT)
+                        .replace("\\", "\\\\")
+                        .replace("%", "\\%")
+                        .replace("_", "\\_");
+                searchPattern = "%" + escaped + "%";
+            }
+        }
+        Page<Account> result = accountRepository.searchAccounts(
+                status, accountType, searchPattern, queryUuid, PageRequest.of(safePage, safeSize));
+        return PagedResponse.from(result);
     }
 
     /**

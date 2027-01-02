@@ -8,6 +8,7 @@ import com.payflow.common.exception.PayFlowException;
 import com.payflow.common.exception.ResourceNotFoundException;
 import com.payflow.common.util.HashUtils;
 import com.payflow.common.util.MoneyUtils;
+import com.payflow.common.web.PagedResponse;
 import com.payflow.merchant.api.dto.SettlementDecisionRequest;
 import com.payflow.merchant.api.dto.SettlementRequest;
 import com.payflow.merchant.api.dto.SettlementResponse;
@@ -36,6 +37,8 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -413,6 +416,18 @@ public class SettlementService {
             cursor = cursor.getCause();
         }
         return false;
+    }
+
+    /**
+     * Lists settlement payout requests for Admin/Auditor review, optionally filtered by status.
+     */
+    @Transactional(readOnly = true)
+    public PagedResponse<SettlementResponse> listSettlementsForAdmin(SettlementStatus status, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        Page<SettlementPayout> result = settlementRepository.findByOptionalStatus(
+                status, PageRequest.of(safePage, safeSize));
+        return PagedResponse.from(result.map(SettlementResponse::from));
     }
 
     private static BigDecimal validateAndNormalizeAmount(BigDecimal amount) {

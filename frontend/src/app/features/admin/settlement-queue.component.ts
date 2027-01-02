@@ -1,10 +1,9 @@
-import { Component, Input, inject, signal } from '@angular/core';
+import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { PagedResponse } from '../wallet/models/wallet.models';
 import { SettlementResponse, SettlementStatus } from './models/admin.models';
 import { AdminService } from './services/admin.service';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Component({
   selector: 'pf-settlement-queue',
@@ -17,8 +16,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
           <span class="pill mono">MERCHANT PAYOUTS</span>
           <h3>Settlement Decision Queue</h3>
           <p class="muted subtitle">
-            Approve, mark <code class="mono">PAID</code>, or <code class="mono">REJECTED</code> via <code class="mono">PATCH /api/v1/admin/settlements/&#123;id&#125;/decision</code>.
-            Rejecting posts a compensating <code class="mono">REVERSAL</code> journal back to the merchant wallet.
+            Live paginated payouts (<code class="mono">GET /api/v1/admin/settlements</code>). Rejecting posts a compensating <code class="mono">REVERSAL</code> journal back to the merchant wallet.
           </p>
         </div>
         @if (!isAdmin) {
@@ -26,71 +24,36 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
         }
       </div>
 
-      <p class="info-note">
-        No bulk <code class="mono">GET /api/v1/admin/settlements</code> queue endpoint is exposed yet by <code class="mono">merchant-service</code>; enter a settlement payout UUID below to execute an Admin decision.
-      </p>
-
-      @if (isAdmin) {
-        <div class="decision-form">
-          <div class="field grow">
-            <label for="stl-id-input">Settlement Payout UUID</label>
-            <input
-              id="stl-id-input"
-              type="text"
-              class="mono"
-              [(ngModel)]="settlementId"
-              placeholder="00000000-0000-0000-0000-000000000000"
-            />
-          </div>
-          <div class="field">
-            <label for="stl-bank-ref">Bank Reference (optional for PAID, max 128)</label>
-            <input
-              id="stl-bank-ref"
-              type="text"
-              class="mono"
-              maxlength="128"
-              [(ngModel)]="bankReference"
-              placeholder="HDFC-00012345"
-            />
-          </div>
+      <form class="filter-row" (ngSubmit)="load(0)">
+        <div class="field">
+          <label for="stl-status-filter">Status</label>
+          <select id="stl-status-filter" name="status" [(ngModel)]="statusFilter" (ngModelChange)="load(0)">
+            <option value="REQUESTED">REQUESTED</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="PAID">PAID</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="">All Statuses</option>
+          </select>
         </div>
-
-        @if (errorMsg()) {
-          <span class="field-error">{{ errorMsg() }}</span>
-        }
-
-        <div class="btn-row">
-          <button
-            type="button"
-            class="btn btn-primary"
-            [disabled]="submitting()"
-            (click)="decide('APPROVED')"
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            class="btn btn-ghost"
-            [disabled]="submitting()"
-            (click)="decide('PAID')"
-          >
-            Mark PAID
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger"
-            [disabled]="submitting()"
-            (click)="openRejectConfirm()"
-          >
-            Reject &amp; Reverse to Wallet
-          </button>
+        <div class="field grow">
+          <label for="stl-bank-ref">Bank Reference (optional when marking PAID)</label>
+          <input
+            id="stl-bank-ref"
+            type="text"
+            class="mono"
+            name="bankRef"
+            maxlength="128"
+            [(ngModel)]="bankReference"
+            placeholder="HDFC-00012345"
+          />
         </div>
-      }
+        <button type="submit" class="btn btn-ghost refresh-btn" [disabled]="loading()">
+          {{ loading() ? 'Loading…' : '↻ Refresh' }}
+        </button>
+      </form>
 
-      @if (history().length === 0) {
-        <p class="muted empty">
-          {{ isAdmin ? 'No settlement decisions executed in this session yet.' : 'Read-only Auditor mode: settlement decision controls are disabled.' }}
-        </p>
+      @if (items().length === 0 && !loading()) {
+        <p class="muted empty">No settlement payouts match the selected status.</p>
       } @else {
         <div class="table-wrap">
           <table>
@@ -102,11 +65,13 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
                 <th>Status</th>
                 <th>Bank Ref</th>
                 <th>Journal ID</th>
-                <th>Updated</th>
+                @if (isAdmin) {
+                  <th>Decision</th>
+                }
               </tr>
             </thead>
             <tbody class="mono">
-              @for (row of history(); track row.id + row.updatedAt) {
+              @for (row of items(); track row.id) {
                 <tr>
                   <td class="break">{{ row.id }}</td>
                   <td class="break">{{ row.merchantId }}</td>
@@ -123,12 +88,61 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
                   </td>
                   <td>{{ row.bankReference || '—' }}</td>
                   <td class="break">{{ row.journalId || '—' }}</td>
-                  <td class="nowrap">{{ row.updatedAt }}</td>
+                  @if (isAdmin) {
+                    <td>
+                      @if (row.status === 'REQUESTED' || row.status === 'APPROVED') {
+                        <div class="actions">
+                          @if (row.status === 'REQUESTED') {
+                            <button
+                              type="button"
+                              class="btn btn-primary xs-btn"
+                              [disabled]="submittingId() === row.id"
+                              (click)="decide(row.id, 'APPROVED')"
+                            >
+                              Approve
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            class="btn btn-ghost xs-btn"
+                            [disabled]="submittingId() === row.id"
+                            (click)="decide(row.id, 'PAID')"
+                          >
+                            Mark PAID
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-danger xs-btn"
+                            [disabled]="submittingId() === row.id"
+                            (click)="openRejectConfirm(row.id)"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      } @else {
+                        <span class="subtle small">Final</span>
+                      }
+                    </td>
+                  }
                 </tr>
               }
             </tbody>
           </table>
         </div>
+
+        @if (pageMeta(); as p) {
+          <div class="pager mono">
+            <span class="subtle small">Page {{ p.page + 1 }} of {{ p.totalPages || 1 }} · {{ p.totalElements }} payouts</span>
+            <div class="pager-btns">
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasPrevious || loading()" (click)="load(p.page - 1)">
+                ← Prev
+              </button>
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasNext || loading()" (click)="load(p.page + 1)">
+                Next →
+              </button>
+            </div>
+          </div>
+        }
       }
     </section>
 
@@ -152,10 +166,10 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
             <button
               type="button"
               class="btn btn-danger"
-              [disabled]="submitting()"
+              [disabled]="submittingId() === targetId"
               (click)="confirmReject()"
             >
-              {{ submitting() ? 'Reversing…' : 'Confirm Reject & Reverse' }}
+              {{ submittingId() === targetId ? 'Reversing…' : 'Confirm Reject & Reverse' }}
             </button>
           </div>
         </div>
@@ -185,24 +199,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       font-size: 0.84rem;
       max-width: 64ch;
     }
-    .info-note {
-      margin: 0;
-      padding: 0.65rem 0.85rem;
-      border-radius: var(--radius-sm);
-      background: var(--bg-input);
-      border: 1px solid var(--glass-border);
-      font-size: 0.8rem;
-      color: var(--text-secondary);
-    }
-    .decision-form {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 0.8rem;
-    }
-    .btn-row {
+    .filter-row {
       display: flex;
       flex-wrap: wrap;
+      align-items: flex-end;
       gap: 0.65rem;
+    }
+    .grow {
+      flex: 1;
+      min-width: 200px;
+    }
+    .refresh-btn {
+      height: 41px;
     }
     .table-wrap {
       overflow-x: auto;
@@ -210,13 +218,14 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.78rem;
+      font-size: 0.76rem;
     }
     th,
     td {
       text-align: left;
-      padding: 0.62rem 0.7rem;
+      padding: 0.62rem 0.65rem;
       border-bottom: 1px solid var(--glass-border);
+      vertical-align: middle;
     }
     th {
       color: var(--text-muted);
@@ -229,15 +238,32 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     .break {
       word-break: break-all;
     }
-    .nowrap {
-      white-space: nowrap;
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+    .xs-btn {
+      padding: 0.28rem 0.56rem;
+      font-size: 0.7rem;
+    }
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .pager-btns {
+      display: flex;
+      gap: 0.4rem;
     }
     .empty {
       margin: 0.25rem 0 0;
       font-size: 0.86rem;
     }
     .small {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
     }
     .warn-note {
       margin: 0;
@@ -278,28 +304,39 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     }
   `,
 })
-export class SettlementQueueComponent {
+export class SettlementQueueComponent implements OnInit {
   @Input() isAdmin = false;
 
   private readonly adminService = inject(AdminService);
   private readonly toast = inject(ToastService);
 
-  settlementId = '';
+  statusFilter: SettlementStatus | '' = 'REQUESTED';
   bankReference = '';
 
-  readonly submitting = signal(false);
-  readonly errorMsg = signal<string | null>(null);
-  readonly history = signal<SettlementResponse[]>([]);
+  readonly loading = signal(false);
+  readonly submittingId = signal<string | null>(null);
+  readonly items = signal<SettlementResponse[]>([]);
+  readonly pageMeta = signal<PagedResponse<SettlementResponse> | null>(null);
   readonly confirmingRejectId = signal<string | null>(null);
 
-  openRejectConfirm(): void {
+  ngOnInit(): void {
+    this.load(0);
+  }
+
+  load(page: number): void {
+    this.loading.set(true);
+    this.adminService.listSettlements({ status: this.statusFilter, page, size: 20 }).subscribe({
+      next: (res) => {
+        this.loading.set(false);
+        this.items.set(res.content);
+        this.pageMeta.set(res);
+      },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  openRejectConfirm(id: string): void {
     if (!this.isAdmin) {
-      return;
-    }
-    this.errorMsg.set(null);
-    const id = this.settlementId.trim();
-    if (!UUID_PATTERN.test(id)) {
-      this.errorMsg.set('Enter a valid settlement payout UUID.');
       return;
     }
     this.confirmingRejectId.set(id);
@@ -310,26 +347,18 @@ export class SettlementQueueComponent {
   }
 
   confirmReject(): void {
-    if (!this.isAdmin || !this.confirmingRejectId()) {
+    const id = this.confirmingRejectId();
+    if (!this.isAdmin || !id) {
       return;
     }
-    this.decide('REJECTED');
+    this.decide(id, 'REJECTED');
   }
 
-  decide(decision: Exclude<SettlementStatus, 'REQUESTED'>): void {
+  decide(id: string, decision: Exclude<SettlementStatus, 'REQUESTED'>): void {
     if (!this.isAdmin) {
       return;
     }
-    this.errorMsg.set(null);
-    const id = decision === 'REJECTED' && this.confirmingRejectId()
-      ? this.confirmingRejectId()!
-      : this.settlementId.trim();
-    if (!UUID_PATTERN.test(id)) {
-      this.errorMsg.set('Enter a valid settlement payout UUID.');
-      return;
-    }
-
-    this.submitting.set(true);
+    this.submittingId.set(id);
     const ref = this.bankReference.trim();
     this.adminService
       .decideSettlement(id, {
@@ -338,11 +367,11 @@ export class SettlementQueueComponent {
       })
       .subscribe({
         next: (res) => {
-          this.submitting.set(false);
+          this.submittingId.set(null);
           if (decision === 'REJECTED') {
             this.confirmingRejectId.set(null);
           }
-          this.history.update((list) => [res, ...list.filter((r) => r.id !== res.id)]);
+          this.items.update((list) => list.map((r) => (r.id === res.id ? res : r)));
           this.toast.show(
             decision === 'REJECTED' ? 'info' : 'success',
             `Settlement ${res.status}`,
@@ -351,7 +380,7 @@ export class SettlementQueueComponent {
               : `Settlement ${res.id.slice(0, 8)}… updated to ${res.status}.`
           );
         },
-        error: () => this.submitting.set(false),
+        error: () => this.submittingId.set(null),
       });
   }
 }

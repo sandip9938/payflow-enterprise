@@ -1,13 +1,11 @@
-import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { ToastService } from '../../core/ui/toast.service';
 import { AccountSummary, PagedResponse } from '../wallet/models/wallet.models';
-import { AccountControlsComponent } from './account-controls.component';
 import { AdminOpsComponent } from './admin-ops.component';
-import { RiskAlertResponse } from './models/admin.models';
+import { AdminKycProfileResponse, RiskAlertResponse, SettlementResponse } from './models/admin.models';
 import { AdminService } from './services/admin.service';
 
 const MOCK_ALERT: RiskAlertResponse = {
@@ -36,11 +34,40 @@ const MOCK_ACCOUNT: AccountSummary = {
   createdAt: '2027-01-01T00:00:00Z',
 };
 
+const MOCK_KYC: AdminKycProfileResponse = {
+  id: 'kyc-1',
+  userId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  tier: 'TIER_0',
+  status: 'PENDING',
+  documentType: 'PASSPORT',
+  documentLast4: '4567',
+  verifiedBy: null,
+  verifiedAt: null,
+  rejectionReason: null,
+  createdAt: '2027-01-01T00:00:00Z',
+  updatedAt: '2027-01-01T00:00:00Z',
+  limits: { maxSingleTransaction: 1000, maxDailyTransfer: 2000, maxSingleDeposit: 5000 },
+};
+
+const MOCK_SETTLEMENT: SettlementResponse = {
+  id: 'stl-1',
+  merchantId: 'mrc-1',
+  sourceAccountId: 'acct-mrc',
+  journalId: 'jrn-1',
+  amount: '150.0000',
+  currency: 'INR',
+  bankReference: 'HDFC-1',
+  status: 'REQUESTED',
+  reviewedBy: null,
+  createdAt: '2027-01-01T00:00:00Z',
+  updatedAt: '2027-01-01T00:00:00Z',
+};
+
 function paged<T>(content: T[]): PagedResponse<T> {
   return {
     content,
     page: 0,
-    size: 10,
+    size: 20,
     totalElements: content.length,
     totalPages: content.length > 0 ? 1 : 0,
     first: true,
@@ -56,9 +83,12 @@ function setupOps(isAdminRole: boolean) {
     listRiskAlerts: vi.fn(() => of(paged([MOCK_ALERT]))),
     resolveRiskAlert: vi.fn(),
     listAuditLogs: vi.fn(() => of(paged([]))),
+    listAccounts: vi.fn(() => of(paged([MOCK_ACCOUNT]))),
     getAccount: vi.fn(() => of(MOCK_ACCOUNT)),
     updateAccountStatus: vi.fn(),
+    listKycProfiles: vi.fn(() => of(paged([MOCK_KYC]))),
     decideKyc: vi.fn(),
+    listSettlements: vi.fn(() => of(paged([MOCK_SETTLEMENT]))),
     decideSettlement: vi.fn(),
   };
 
@@ -85,36 +115,37 @@ describe('AdminOpsComponent RBAC', () => {
     expect(component.isAdmin()).toBe(false);
     expect(fixture.nativeElement.textContent).toContain('ROLE_AUDITOR · READ-ONLY MODE');
 
-    // Risk Alerts tab
     component.activeTab.set('risk');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('VELOCITY_BURST');
     expect(fixture.nativeElement.textContent).not.toContain('Mark Safe');
     expect(fixture.nativeElement.textContent).not.toContain('Confirm Fraud');
 
-    // Accounts tab
     component.activeTab.set('accounts');
     fixture.detectChanges();
-    const acctComp = fixture.debugElement.query(By.directive(AccountControlsComponent))
-      .componentInstance as AccountControlsComponent;
-    acctComp.accountIdInput = MOCK_ACCOUNT.id;
-    acctComp.lookup();
-    fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('PFW-0001-0099');
+    (fixture.nativeElement.querySelector('tbody tr') as HTMLTableRowElement).click();
+    fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('Freeze (FROZEN)');
     expect(fixture.nativeElement.textContent).not.toContain('Unfreeze (ACTIVE)');
     expect(fixture.nativeElement.textContent).not.toContain('Close (CLOSED)');
 
-    // KYC tab
     component.activeTab.set('kyc');
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).not.toContain('Add to Queue');
+    expect(fixture.nativeElement.textContent).toContain('PASSPORT ••••4567');
+    const kycButtons = Array.from(fixture.nativeElement.querySelectorAll('button'))
+      .map((btn) => (btn as HTMLButtonElement).textContent?.trim() ?? '');
+    expect(kycButtons.some((label) => label.startsWith('Approve ('))).toBe(false);
+    expect(kycButtons).not.toContain('Reject');
 
-    // Settlements tab
     component.activeTab.set('settlements');
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).not.toContain('Mark PAID');
-    expect(fixture.nativeElement.textContent).not.toContain('Reject & Reverse to Wallet');
+    expect(fixture.nativeElement.textContent).toContain('stl-1');
+    const settlementButtons = Array.from(fixture.nativeElement.querySelectorAll('button'))
+      .map((btn) => (btn as HTMLButtonElement).textContent?.trim() ?? '');
+    expect(settlementButtons).not.toContain('Mark PAID');
+    expect(settlementButtons).not.toContain('Approve');
+    expect(settlementButtons).not.toContain('Reject');
   });
 
   it('shows mutation controls when signed in as ROLE_ADMIN', () => {
@@ -130,7 +161,8 @@ describe('AdminOpsComponent RBAC', () => {
 
     component.activeTab.set('kyc');
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Add to Queue');
+    expect(fixture.nativeElement.textContent).toContain('Approve (TIER_1)');
+    expect(fixture.nativeElement.textContent).toContain('Reject');
 
     component.activeTab.set('settlements');
     fixture.detectChanges();

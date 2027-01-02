@@ -469,6 +469,80 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                 .andExpect(jsonPath("$.ownerUserId").value(secondOwnerId.toString()));
     }
 
+    @Test
+    void adminListAccountsSupportsSearchFiltersPaginationCapAndEnforcesRbac() throws Exception {
+        UUID aliceId = UUID.randomUUID();
+        UUID bobId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID auditorId = UUID.randomUUID();
+
+        Account aliceInr = accountService.provisionPersonalWallet(aliceId, "INR").account();
+        Account bobInr = accountService.provisionPersonalWallet(bobId, "INR").account();
+        accountService.updateAccountStatus(bobInr.getId(), adminId, AccountStatus.FROZEN, "Review");
+
+        String userToken = mintToken(aliceId, Set.of(RoleName.ROLE_USER));
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String auditorToken = mintToken(auditorId, Set.of(RoleName.ROLE_AUDITOR));
+
+        // Unauthenticated -> 401
+        mockMvc.perform(get("/api/v1/admin/accounts"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+
+        // Regular user -> 403
+        mockMvc.perform(get("/api/v1/admin/accounts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        // Size capped at 100
+        mockMvc.perform(get("/api/v1/admin/accounts?page=0&size=250")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.content").isArray());
+
+        // Search by partial account number substring
+        String suffix = aliceInr.getAccountNumber().substring(aliceInr.getAccountNumber().length() - 6).toLowerCase();
+        mockMvc.perform(get("/api/v1/admin/accounts?query=" + suffix)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(aliceInr.getId().toString()));
+
+        // SQL LIKE wildcards (% and _) must be treated literally, never matching unrelated accounts
+        mockMvc.perform(get("/api/v1/admin/accounts?query=%25")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get("/api/v1/admin/accounts?query=_")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        // Search by exact owner UUID
+        mockMvc.perform(get("/api/v1/admin/accounts?query=" + bobId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(bobInr.getId().toString()));
+
+        // Filter by status and accountType
+        mockMvc.perform(get("/api/v1/admin/accounts?status=FROZEN&accountType=PERSONAL")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(bobInr.getId().toString()));
+
+        // Invalid pagination bounds -> 400
+        mockMvc.perform(get("/api/v1/admin/accounts?page=-1&size=10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/accounts?page=0&size=0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+    }
+
     private static String mintToken(UUID userId, Set<RoleName> roles) {
         Instant now = Instant.now();
         return mintToken(TEST_JWT_SECRET, userId, roles, now, now.plus(Duration.ofMinutes(15)));

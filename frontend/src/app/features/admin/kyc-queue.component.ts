@@ -1,10 +1,9 @@
-import { Component, Input, inject, signal } from '@angular/core';
+import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
-import { KycQueueItem, KycTier } from './models/admin.models';
+import { PagedResponse } from '../wallet/models/wallet.models';
+import { AdminKycProfileResponse, KycStatus, KycTier } from './models/admin.models';
 import { AdminService } from './services/admin.service';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Component({
   selector: 'pf-kyc-queue',
@@ -17,7 +16,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
           <span class="pill mono">COMPLIANCE REVIEW</span>
           <h3>KYC Approval &amp; Rejection Queue</h3>
           <p class="muted subtitle">
-            Executes <code class="mono">PATCH /api/v1/admin/kyc/&#123;id&#125;/decision</code>. Only masked <code class="mono">documentType</code> + <code class="mono">last4</code> are ever returned or rendered.
+            Live paginated queue (<code class="mono">GET /api/v1/admin/kyc</code>). Only masked <code class="mono">documentType</code> + <code class="mono">last4</code> are ever exposed.
           </p>
         </div>
         @if (!isAdmin) {
@@ -25,47 +24,30 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
         }
       </div>
 
-      <p class="info-note">
-        No bulk <code class="mono">GET /api/v1/admin/kyc</code> queue endpoint is exposed yet by <code class="mono">identity-kyc-service</code>; enter a pending KYC profile UUID below to review and record a decision.
-      </p>
+      <form class="filter-row" (ngSubmit)="load(0)">
+        <div class="field">
+          <label for="kyc-status-filter">Status</label>
+          <select id="kyc-status-filter" name="status" [(ngModel)]="statusFilter" (ngModelChange)="load(0)">
+            <option value="PENDING">PENDING</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="">All Statuses</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-ghost refresh-btn" [disabled]="loading()">
+          {{ loading() ? 'Loading…' : '↻ Refresh' }}
+        </button>
+      </form>
 
-      @if (isAdmin) {
-        <form class="add-row" (ngSubmit)="addSubmission()">
-          <div class="field grow">
-            <label for="kyc-id-input">Pending KYC Profile UUID</label>
-            <input
-              id="kyc-id-input"
-              type="text"
-              class="mono"
-              name="profileId"
-              [(ngModel)]="newProfileId"
-              placeholder="00000000-0000-0000-0000-000000000000"
-            />
-          </div>
-          <div class="field">
-            <label for="kyc-tier-select">Approve Tier</label>
-            <select id="kyc-tier-select" name="approveTier" [(ngModel)]="selectedTier">
-              <option value="TIER_1">TIER_1</option>
-              <option value="TIER_2">TIER_2</option>
-            </select>
-          </div>
-          <button type="submit" class="btn btn-primary add-btn">Add to Queue</button>
-        </form>
-        @if (inputError()) {
-          <span class="field-error">{{ inputError() }}</span>
-        }
-      }
-
-      @if (items().length === 0) {
-        <p class="muted empty">
-          {{ isAdmin ? 'No KYC submissions queued in this session yet.' : 'Read-only Auditor mode: no KYC mutation actions are enabled.' }}
-        </p>
+      @if (items().length === 0 && !loading()) {
+        <p class="muted empty">No KYC profiles match the selected status.</p>
       } @else {
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>KYC Profile ID</th>
+                <th>User ID</th>
                 <th>Document</th>
                 <th>Status</th>
                 <th>Tier</th>
@@ -79,13 +61,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
               @for (item of items(); track item.id) {
                 <tr>
                   <td class="break">{{ item.id }}</td>
-                  <td>
-                    @if (item.documentType) {
-                      {{ item.documentType }} ••••{{ item.documentLast4 }}
-                    } @else {
-                      <span class="subtle">Masked on decision</span>
-                    }
-                  </td>
+                  <td class="break">{{ item.userId }}</td>
+                  <td class="nowrap">{{ item.documentType }} ••••{{ item.documentLast4 }}</td>
                   <td>
                     <span
                       class="pill"
@@ -96,7 +73,21 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
                       {{ item.status }}
                     </span>
                   </td>
-                  <td>{{ item.tier || '—' }}</td>
+                  <td>
+                    @if (isAdmin && item.status === 'PENDING') {
+                      <select
+                        class="tier-select mono"
+                        [ngModel]="selectedTierFor(item.id)"
+                        (ngModelChange)="setTierFor(item.id, $event)"
+                        [attr.aria-label]="'Approval tier for ' + item.id"
+                      >
+                        <option value="TIER_1">TIER_1</option>
+                        <option value="TIER_2">TIER_2</option>
+                      </select>
+                    } @else {
+                      {{ item.tier }}
+                    }
+                  </td>
                   <td class="reason-cell">{{ item.rejectionReason || '—' }}</td>
                   @if (isAdmin) {
                     <td>
@@ -106,9 +97,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
                             type="button"
                             class="btn btn-primary xs-btn"
                             [disabled]="busyId() === item.id"
-                            (click)="approve(item.id, item.tier || 'TIER_1')"
+                            (click)="approve(item.id)"
                           >
-                            Approve ({{ item.tier || 'TIER_1' }})
+                            Approve ({{ selectedTierFor(item.id) }})
                           </button>
                           <button
                             type="button"
@@ -129,6 +120,20 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
             </tbody>
           </table>
         </div>
+
+        @if (pageMeta(); as p) {
+          <div class="pager mono">
+            <span class="subtle small">Page {{ p.page + 1 }} of {{ p.totalPages || 1 }} · {{ p.totalElements }} profiles</span>
+            <div class="pager-btns">
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasPrevious || loading()" (click)="load(p.page - 1)">
+                ← Prev
+              </button>
+              <button type="button" class="btn btn-ghost xs-btn" [disabled]="!p.hasNext || loading()" (click)="load(p.page + 1)">
+                Next →
+              </button>
+            </div>
+          </div>
+        }
       }
     </section>
 
@@ -197,27 +202,21 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
       margin: 0;
       font-size: 0.84rem;
     }
-    .info-note {
-      margin: 0;
-      padding: 0.65rem 0.85rem;
-      border-radius: var(--radius-sm);
-      background: var(--bg-input);
-      border: 1px solid var(--glass-border);
-      font-size: 0.8rem;
-      color: var(--text-secondary);
-    }
-    .add-row {
+    .filter-row {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-end;
       gap: 0.65rem;
     }
-    .grow {
-      flex: 1;
-      min-width: 240px;
+    .refresh-btn {
+      height: 41px;
     }
-    .add-btn {
-      white-space: nowrap;
+    .tier-select {
+      padding: 0.26rem 0.45rem;
+      border-radius: 6px;
+      border: 1px solid var(--glass-border);
+      background: var(--bg-input);
+      font-size: 0.72rem;
     }
     .table-wrap {
       overflow-x: auto;
@@ -225,12 +224,12 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.78rem;
+      font-size: 0.76rem;
     }
     th,
     td {
       text-align: left;
-      padding: 0.62rem 0.7rem;
+      padding: 0.62rem 0.65rem;
       border-bottom: 1px solid var(--glass-border);
       vertical-align: middle;
     }
@@ -241,21 +240,35 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     .break {
       word-break: break-all;
     }
+    .nowrap {
+      white-space: nowrap;
+    }
     .reason-cell {
       font-family: var(--font-sans);
-      min-width: 150px;
+      min-width: 140px;
     }
     .actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.4rem;
+      gap: 0.38rem;
     }
     .xs-btn {
-      padding: 0.3rem 0.62rem;
-      font-size: 0.72rem;
+      padding: 0.3rem 0.6rem;
+      font-size: 0.7rem;
+    }
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .pager-btns {
+      display: flex;
+      gap: 0.4rem;
     }
     .small {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
     }
     .empty {
       margin: 0.25rem 0 0;
@@ -291,78 +304,60 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
     }
   `,
 })
-export class KycQueueComponent {
+export class KycQueueComponent implements OnInit {
   @Input() isAdmin = false;
 
   private readonly adminService = inject(AdminService);
   private readonly toast = inject(ToastService);
 
-  newProfileId = '';
-  selectedTier: KycTier = 'TIER_1';
+  statusFilter: KycStatus | '' = 'PENDING';
 
-  readonly inputError = signal<string | null>(null);
-  readonly items = signal<KycQueueItem[]>([]);
+  readonly loading = signal(false);
+  readonly items = signal<AdminKycProfileResponse[]>([]);
+  readonly pageMeta = signal<PagedResponse<AdminKycProfileResponse> | null>(null);
   readonly busyId = signal<string | null>(null);
   readonly rejectingId = signal<string | null>(null);
   readonly rejectReason = signal('');
+  private readonly tierSelections = signal<Record<string, KycTier>>({});
 
-  addSubmission(): void {
-    this.inputError.set(null);
-    const id = this.newProfileId.trim();
-    if (!UUID_PATTERN.test(id)) {
-      this.inputError.set('Enter a valid KYC profile UUID.');
-      return;
-    }
-    if (this.items().some((item) => item.id.toLowerCase() === id.toLowerCase())) {
-      this.inputError.set('That KYC profile UUID is already in the queue.');
-      return;
-    }
-    this.items.update((list) => [
-      {
-        id,
-        status: 'PENDING',
-        tier: this.selectedTier,
-        documentType: null,
-        documentLast4: null,
-        rejectionReason: null,
-        verifiedBy: null,
-        verifiedAt: null,
-      },
-      ...list,
-    ]);
-    this.newProfileId = '';
+  ngOnInit(): void {
+    this.load(0);
   }
 
-  approve(id: string, tier: KycTier): void {
+  load(page: number): void {
+    this.loading.set(true);
+    this.adminService.listKycProfiles({ status: this.statusFilter, page, size: 20 }).subscribe({
+      next: (res) => {
+        this.loading.set(false);
+        this.items.set(res.content);
+        this.pageMeta.set(res);
+      },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  selectedTierFor(id: string): KycTier {
+    return this.tierSelections()[id] ?? 'TIER_1';
+  }
+
+  setTierFor(id: string, tier: KycTier): void {
+    this.tierSelections.update((map) => ({ ...map, [id]: tier }));
+  }
+
+  approve(id: string): void {
     if (!this.isAdmin) {
       return;
     }
+    const tier = this.selectedTierFor(id);
     this.busyId.set(id);
-    this.adminService
-      .decideKyc(id, { decision: 'APPROVED', tier })
-      .subscribe({
-        next: (res) => {
-          this.busyId.set(null);
-          this.items.update((list) =>
-            list.map((item) =>
-              item.id === id
-                ? {
-                    id: res.id,
-                    status: res.status,
-                    tier: res.tier,
-                    documentType: res.documentType,
-                    documentLast4: res.documentLast4,
-                    rejectionReason: res.rejectionReason,
-                    verifiedBy: res.verifiedBy,
-                    verifiedAt: res.verifiedAt,
-                  }
-                : item
-            )
-          );
-          this.toast.show('success', 'KYC Approved', `Upgraded to ${res.tier}.`);
-        },
-        error: () => this.busyId.set(null),
-      });
+    this.adminService.decideKyc(id, { decision: 'APPROVED', tier }).subscribe({
+      next: (res) => {
+        this.busyId.set(null);
+        this.items.update((list) => list.map((item) => (item.id === id ? res : item)));
+        this.toast.show('success', 'KYC Approved', `Upgraded to ${res.tier}.`);
+      },
+      error: () => this.busyId.set(null),
+    });
   }
 
   openRejectModal(id: string): void {
@@ -390,22 +385,7 @@ export class KycQueueComponent {
       .subscribe({
         next: (res) => {
           this.busyId.set(null);
-          this.items.update((list) =>
-            list.map((item) =>
-              item.id === id
-                ? {
-                    id: res.id,
-                    status: res.status,
-                    tier: res.tier,
-                    documentType: res.documentType,
-                    documentLast4: res.documentLast4,
-                    rejectionReason: res.rejectionReason,
-                    verifiedBy: res.verifiedBy,
-                    verifiedAt: res.verifiedAt,
-                  }
-                : item
-            )
-          );
+          this.items.update((list) => list.map((item) => (item.id === id ? res : item)));
           this.closeRejectModal();
           this.toast.show('info', 'KYC Rejected', 'Rejection reason recorded.');
         },
