@@ -287,7 +287,8 @@ textarea {
   .table-wrap td:first-child {
     position: sticky;
     left: 0;
-    background: var(--bg-surface-strong);
+    background: var(--bg-table-sticky);
+    box-shadow: 1px 0 0 var(--glass-border);
     z-index: 1;
   }
 }

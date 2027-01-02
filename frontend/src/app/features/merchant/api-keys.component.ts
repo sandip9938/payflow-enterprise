@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { toUtcIso } from '../admin/audit-logs.component';
 import { ApiKeySummaryResponse } from './models/merchant.models';
 import { OneTimeSecretModalComponent } from './one-time-secret-modal.component';
@@ -21,7 +22,7 @@ export function futureIsoValidator(control: AbstractControl): ValidationErrors |
 @Component({
   selector: 'pf-api-keys',
   standalone: true,
-  imports: [ReactiveFormsModule, OneTimeSecretModalComponent],
+  imports: [ReactiveFormsModule, OneTimeSecretModalComponent, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -54,7 +55,9 @@ export function futureIsoValidator(control: AbstractControl): ValidationErrors |
         </button>
       </form>
 
-      @if (keys().length === 0 && !loading()) {
+      @if (loading() && keys().length === 0) {
+        <pf-skeleton variant="table" [rows]="4" label="Loading API keys" />
+      } @else if (keys().length === 0) {
         <p class="muted empty">No API keys issued yet.</p>
       } @else {
         <div class="table-wrap">

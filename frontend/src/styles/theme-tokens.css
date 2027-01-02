@@ -9,6 +9,7 @@
   --bg-elevated: rgba(15, 22, 38, 0.72);
   --bg-surface: rgba(17, 25, 43, 0.62);
   --bg-surface-strong: rgba(20, 29, 50, 0.88);
+  --bg-table-sticky: #11192b;
   --bg-input: rgba(8, 13, 24, 0.78);
   --bg-hover: rgba(124, 156, 255, 0.1);
 
@@ -70,6 +71,7 @@
   --bg-elevated: rgba(255, 255, 255, 0.78);
   --bg-surface: rgba(255, 255, 255, 0.68);
   --bg-surface-strong: rgba(255, 255, 255, 0.94);
+  --bg-table-sticky: #ffffff;
   --bg-input: rgba(248, 250, 252, 0.92);
   --bg-hover: rgba(79, 70, 229, 0.07);
 

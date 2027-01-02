@@ -318,8 +318,8 @@ interface NavLinkItem {
         font-size: 0.72rem;
       }
       .cmd-btn {
-        min-width: 40px;
-        min-height: 40px;
+        min-width: 44px;
+        min-height: 44px;
         justify-content: center;
         padding: 0.35rem 0.5rem;
       }
