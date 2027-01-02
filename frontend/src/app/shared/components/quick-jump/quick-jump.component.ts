@@ -16,6 +16,7 @@ const DEFAULT_ITEMS: QuickJumpItem[] = [
   { label: 'Overview Website', description: 'Architecture & live capabilities', group: 'Navigation', route: '/' },
   { label: 'Sign In', description: 'Authenticate with JWT bearer token', group: 'Navigation', route: '/auth/login' },
   { label: 'Create Account', description: 'Register customer wallet (BCrypt 12)', group: 'Navigation', route: '/auth/register' },
+  { label: 'Wallet Dashboard', description: 'Hero balance, virtual card, 7-day cashflow & risk guard', group: 'Navigation', route: '/app/dashboard', badge: 'USER' },
   { label: 'Session Profile (/me)', description: 'Email, roles, KYC tier & JWT expiry', group: 'Navigation', route: '/app/me' },
   { label: 'Wallets & Ledger', description: 'Double-entry accounts & statements', group: 'Navigation', route: '/app/wallets', badge: 'USER' },
   { label: 'Transfers & Deposits', description: 'Idempotent deposits & P2P transfers', group: 'Navigation', route: '/app/transfers', badge: 'USER' },

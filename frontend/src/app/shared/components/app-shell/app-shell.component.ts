@@ -38,7 +38,7 @@ interface NavLinkItem {
           <div class="mode-switch" role="group" aria-label="View mode switcher">
             <a routerLink="/" class="mode-pill" [class.active]="!isAppMode()">✦ Website</a>
             <a
-              [routerLink]="authService.isAuthenticated() ? '/app/me' : '/auth/login'"
+              [routerLink]="authService.isAuthenticated() ? '/app/dashboard' : '/auth/login'"
               class="mode-pill"
               [class.active]="isAppMode()"
             >
@@ -296,9 +296,10 @@ export class AppShellComponent {
       ];
     }
     return [
-      { label: 'Profile (/me)', route: '/app/me' },
+      { label: 'Dashboard', route: '/app/dashboard', badge: 'HOME' },
+      { label: 'Send & Top-Up', route: '/app/transfers', badge: 'USER' },
       { label: 'Wallets & Ledger', route: '/app/wallets', badge: 'USER' },
-      { label: 'Transfers', route: '/app/transfers', badge: 'USER' },
+      { label: 'Profile (/me)', route: '/app/me' },
       { label: 'Merchant Console', route: '/app/merchant', badge: 'MRC' },
       { label: 'Admin Ops', route: '/app/admin', badge: 'OPS' },
     ];
