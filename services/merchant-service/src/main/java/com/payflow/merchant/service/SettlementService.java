@@ -1,6 +1,8 @@
 package com.payflow.merchant.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payflow.common.exception.BusinessRuleException;
+import com.payflow.common.exception.ConflictException;
 import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.exception.PayFlowException;
 import com.payflow.common.exception.ResourceNotFoundException;
@@ -24,12 +26,16 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -43,25 +49,35 @@ public class SettlementService {
 
     private static final String SYSTEM_SETTLEMENT = "SYSTEM_SETTLEMENT";
     private static final String ACTIVE_STATUS = "ACTIVE";
+    private static final String REF_CODE_UNIQUE_INDEX = "uk_settlement_payouts_reference_code";
+    private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{8,128}$");
     private static final int MAX_SCALE = 2;
     private static final Logger log = LoggerFactory.getLogger(SettlementService.class);
 
     private final MerchantRepository merchantRepository;
     private final SettlementPayoutRepository settlementRepository;
     private final MerchantWalletClient walletClient;
+    private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readTemplate;
 
     public SettlementService(
             MerchantRepository merchantRepository,
             SettlementPayoutRepository settlementRepository,
             MerchantWalletClient walletClient,
+            ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
     ) {
         this.merchantRepository = Objects.requireNonNull(merchantRepository, "merchantRepository must not be null");
         this.settlementRepository = Objects.requireNonNull(settlementRepository, "settlementRepository must not be null");
         this.walletClient = Objects.requireNonNull(walletClient, "walletClient must not be null");
-        this.transactionTemplate = new TransactionTemplate(
-                Objects.requireNonNull(transactionManager, "transactionManager must not be null"));
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        Objects.requireNonNull(transactionManager, "transactionManager must not be null");
+
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.readTemplate = new TransactionTemplate(transactionManager);
+        this.readTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.readTemplate.setReadOnly(true);
     }
 
     /**
@@ -76,19 +92,16 @@ public class SettlementService {
         Objects.requireNonNull(ownerUserId, "ownerUserId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        if (rawIdempotencyKey == null || rawIdempotencyKey.isBlank()) {
-            throw new PayFlowException(
-                    HttpStatus.BAD_REQUEST,
-                    "INVALID_IDEMPOTENCY_KEY",
-                    "Missing Idempotency-Key",
-                    "Header 'Idempotency-Key' is required."
-            ) {
-            };
-        }
-        String key = rawIdempotencyKey.trim();
+        String key = validateIdempotencyKey(rawIdempotencyKey);
         BigDecimal scaleAmount = validateAndNormalizeAmount(request.amount());
         BigDecimal ledgerAmount = MoneyUtils.normalize(scaleAmount);
         String currency = Merchant.normalizeCurrency(request.currency());
+        String normalizedBankRef = (request.bankReference() == null || request.bankReference().isBlank())
+                ? null
+                : request.bankReference().trim();
+
+        SettlementRequest canonical = new SettlementRequest(scaleAmount, currency, normalizedBankRef);
+        String requestHash = HashUtils.canonicalJsonSha256(canonical, objectMapper);
 
         Merchant merchant = merchantRepository.findByOwnerUserId(ownerUserId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -108,6 +121,15 @@ public class SettlementService {
                     "Merchant Wallet Unavailable",
                     "Merchant wallet has not been provisioned yet."
             );
+        }
+
+        String referenceCode = "STL-" + HashUtils.sha256Hex(merchant.getId() + ":" + key)
+                .substring(0, 24).toUpperCase(Locale.ROOT);
+
+        // Idempotent replay / hash-mismatch check before any downstream wallet call.
+        Optional<SettlementPayout> existingOpt = settlementRepository.findByReferenceCode(referenceCode);
+        if (existingOpt.isPresent()) {
+            return replayOrRejectMismatch(existingOpt.get(), requestHash);
         }
 
         AccountSnapshot wallet = walletClient.getAccount(merchant.getWalletAccountId());
@@ -134,9 +156,6 @@ public class SettlementService {
         }
 
         AccountSnapshot settlementAccount = walletClient.getSystemAccount(SYSTEM_SETTLEMENT, currency);
-        String referenceCode = "STL-" + HashUtils.sha256Hex(merchant.getId() + ":" + key)
-                .substring(0, 24).toUpperCase(Locale.ROOT);
-
         JournalPostingPayload payload = new JournalPostingPayload(
                 referenceCode,
                 "SETTLEMENT",
@@ -151,16 +170,27 @@ public class SettlementService {
         );
         JournalPostingResponse journal = walletClient.postJournal(payload);
 
-        SettlementPayout saved = Objects.requireNonNull(transactionTemplate.execute(status -> {
-            SettlementPayout payout = new SettlementPayout(
-                    merchant.getId(), wallet.id(), ledgerAmount, currency, request.bankReference());
-            payout.attachJournalId(journal.journalId());
-            return settlementRepository.saveAndFlush(payout);
-        }));
+        try {
+            SettlementPayout saved = Objects.requireNonNull(transactionTemplate.execute(status -> {
+                SettlementPayout payout = new SettlementPayout(
+                        merchant.getId(), wallet.id(), ledgerAmount, currency, normalizedBankRef);
+                payout.attachJournalId(journal.journalId());
+                payout.attachIdempotencyMetadata(referenceCode, requestHash);
+                return settlementRepository.saveAndFlush(payout);
+            }));
 
-        log.info("Settlement payout requested [settlementId={}, merchantId={}, journalId={}, currency={}]",
-                saved.getId(), merchant.getId(), journal.journalId(), currency);
-        return SettlementResponse.from(saved);
+            log.info("Settlement payout requested [settlementId={}, merchantId={}, journalId={}, currency={}]",
+                    saved.getId(), merchant.getId(), journal.journalId(), currency);
+            return SettlementResponse.from(saved);
+        } catch (DataIntegrityViolationException ex) {
+            if (!isReferenceCodeUniqueViolation(ex)) {
+                throw ex;
+            }
+            SettlementPayout winner = Objects.requireNonNull(
+                            readTemplate.execute(status -> settlementRepository.findByReferenceCode(referenceCode)))
+                    .orElseThrow(() -> ex);
+            return replayOrRejectMismatch(winner, requestHash);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -178,8 +208,10 @@ public class SettlementService {
 
     /**
      * Records an Admin decision ({@code APPROVED}, {@code PAID}, or {@code REJECTED}).
-     * Rejecting a payout posts a balanced compensating {@code REVERSAL} journal restoring funds
-     * from {@code SYSTEM_SETTLEMENT} back to the merchant wallet outside any DB lock.
+     * Rejecting a payout marks {@code reversal_pending = true} under lock before posting a
+     * compensating {@code REVERSAL} journal outside the DB lock, blocking concurrent
+     * {@code APPROVED}/{@code PAID} decisions and recovering idempotently if a retry encounters
+     * {@code DUPLICATE_JOURNAL_REFERENCE}.
      */
     public SettlementResponse decideSettlement(
             UUID settlementId,
@@ -253,6 +285,10 @@ public class SettlementService {
                         "Settlement payout has no posted journal to reverse."
                 );
             }
+            if (!payout.isReversalPending()) {
+                payout.markReversalPending();
+                settlementRepository.saveAndFlush(payout);
+            }
             return new ReversalTarget(
                     payout.getId(),
                     payout.getPaymentId(),
@@ -266,18 +302,26 @@ public class SettlementService {
         AccountSnapshot settlementAccount = walletClient.getSystemAccount(SYSTEM_SETTLEMENT, target.currency());
         String reversalRef = "STL-REV-" + target.settlementId().toString()
                 .replace("-", "").toUpperCase(Locale.ROOT);
-        walletClient.postJournal(new JournalPostingPayload(
-                reversalRef,
-                "REVERSAL",
-                target.currency(),
-                "Reversal for rejected settlement payout " + target.settlementId(),
-                target.originalJournalId(),
-                adminUserId,
-                List.of(
-                        new JournalPostingPayload.Leg(settlementAccount.id(), "DEBIT", target.amount()),
-                        new JournalPostingPayload.Leg(target.merchantWalletId(), "CREDIT", target.amount())
-                )
-        ));
+        try {
+            walletClient.postJournal(new JournalPostingPayload(
+                    reversalRef,
+                    "REVERSAL",
+                    target.currency(),
+                    "Reversal for rejected settlement payout " + target.settlementId(),
+                    target.originalJournalId(),
+                    adminUserId,
+                    List.of(
+                            new JournalPostingPayload.Leg(settlementAccount.id(), "DEBIT", target.amount()),
+                            new JournalPostingPayload.Leg(target.merchantWalletId(), "CREDIT", target.amount())
+                    )
+            ));
+        } catch (ConflictException ex) {
+            if (!"DUPLICATE_JOURNAL_REFERENCE".equals(ex.getErrorCode())) {
+                throw ex;
+            }
+            log.info("Compensating reversal journal already committed; completing REJECTED transition [settlementId={}, reversalRef={}]",
+                    target.settlementId(), reversalRef);
+        }
 
         SettlementPayout rejected = Objects.requireNonNull(transactionTemplate.execute(status -> {
             SettlementPayout payout = settlementRepository.findByIdForUpdate(settlementId).orElseThrow();
@@ -288,6 +332,52 @@ public class SettlementService {
         log.info("Settlement payout rejected and reversed [settlementId={}, adminUserId={}, originalJournalId={}]",
                 rejected.getId(), adminUserId, target.originalJournalId());
         return SettlementResponse.from(rejected);
+    }
+
+    private static SettlementResponse replayOrRejectMismatch(SettlementPayout existing, String requestHash) {
+        if (existing.getRequestHash() != null && !existing.getRequestHash().equals(requestHash)) {
+            throw new ConflictException(
+                    "IDEMPOTENCY_KEY_REUSED",
+                    "Idempotency Key Reused",
+                    "The Idempotency-Key was already used with a different settlement request."
+            );
+        }
+        return SettlementResponse.from(existing);
+    }
+
+    private static String validateIdempotencyKey(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            throw new PayFlowException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_IDEMPOTENCY_KEY",
+                    "Missing Idempotency-Key",
+                    "Header 'Idempotency-Key' is required."
+            ) {
+            };
+        }
+        String trimmed = rawKey.trim();
+        if (!IDEMPOTENCY_KEY_PATTERN.matcher(trimmed).matches()) {
+            throw new PayFlowException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_IDEMPOTENCY_KEY",
+                    "Invalid Idempotency-Key",
+                    "Header 'Idempotency-Key' must be 8-128 characters using [A-Za-z0-9._:-]."
+            ) {
+            };
+        }
+        return trimmed;
+    }
+
+    private static boolean isReferenceCodeUniqueViolation(DataIntegrityViolationException ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            String message = cursor.getMessage();
+            if (message != null && message.toLowerCase(Locale.ROOT).contains(REF_CODE_UNIQUE_INDEX)) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private static BigDecimal validateAndNormalizeAmount(BigDecimal amount) {

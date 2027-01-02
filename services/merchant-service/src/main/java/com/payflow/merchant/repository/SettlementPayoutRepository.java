@@ -16,5 +16,7 @@ public interface SettlementPayoutRepository extends JpaRepository<SettlementPayo
     @Query("SELECT s FROM SettlementPayout s WHERE s.id = :id")
     Optional<SettlementPayout> findByIdForUpdate(@Param("id") UUID id);
 
+    Optional<SettlementPayout> findByReferenceCode(String referenceCode);
+
     List<SettlementPayout> findAllByMerchantIdOrderByCreatedAtDescIdDesc(UUID merchantId);
 }

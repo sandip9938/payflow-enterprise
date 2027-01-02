@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.payflow.common.exception.ConflictException;
+import com.payflow.common.exception.PayFlowException;
 import com.payflow.merchant.integration.HttpPaymentOrchestrationClient;
 import com.payflow.merchant.integration.IdentityRoleClient;
 import com.payflow.merchant.integration.MerchantWalletClient;
@@ -37,6 +39,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -248,6 +251,225 @@ class SettlementIntegrationTest extends AbstractIntegrationTest {
                         .content("{\"decision\":\"APPROVED\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_SETTLEMENT_STATUS_TRANSITION"));
+    }
+
+    @Test
+    void handlesIdempotentReplayHashMismatchInvalidKeyRbacAndValidationEdgeCases() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID auditorId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID settlementSystemId = UUID.randomUUID();
+        UUID settlementJournalId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        when(walletClient.provisionMerchantWallet(any(UUID.class), eq(ownerId), eq("INR")))
+                .thenReturn(merchantWalletId);
+        when(walletClient.getSystemAccount("SYSTEM_SETTLEMENT", "INR")).thenReturn(new AccountSnapshot(
+                settlementSystemId, "PFW-SET", null, null, "SYSTEM_SETTLEMENT", "INR",
+                BigDecimal.ZERO, "ACTIVE", 0L, now));
+        when(walletClient.postJournal(any(JournalPostingPayload.class))).thenAnswer(inv -> {
+            JournalPostingPayload p = inv.getArgument(0);
+            return new JournalPostingResponse(settlementJournalId, p.referenceCode(), p.txType(), p.currency(), now);
+        });
+
+        String userToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER));
+        String merchantToken = mintToken(ownerId, Set.of(RoleName.ROLE_MERCHANT));
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String otherUserToken = mintToken(userId, Set.of(RoleName.ROLE_USER));
+        String auditorToken = mintToken(auditorId, Set.of(RoleName.ROLE_AUDITOR));
+
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessName\":\"Edge Cafe\",\"businessCategory\":\"FOOD\",\"defaultCurrency\":\"INR\"}"))
+                .andExpect(status().isCreated());
+
+        // Missing & short Idempotency-Key -> 400 INVALID_IDEMPOTENCY_KEY
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_IDEMPOTENCY_KEY"));
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "short")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_IDEMPOTENCY_KEY"));
+
+        // RBAC: USER & AUDITOR denied on settlement request and Admin decision
+        for (String token : Set.of(otherUserToken, auditorToken)) {
+            mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-rbac-deny")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+            mockMvc.perform(patch("/api/v1/admin/settlements/" + UUID.randomUUID() + "/decision")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"decision\":\"APPROVED\"}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+        }
+
+        // Frozen merchant wallet -> 422 ACCOUNT_NOT_ACTIVE
+        when(walletClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-M", ownerId, UUID.randomUUID(), "MERCHANT", "INR",
+                new BigDecimal("1000.0000"), "FROZEN", 0L, now));
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-frozen-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
+
+        // Currency mismatch -> 422 CURRENCY_MISMATCH
+        when(walletClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-M", ownerId, UUID.randomUUID(), "MERCHANT", "USD",
+                new BigDecimal("1000.0000"), "ACTIVE", 0L, now));
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-currency-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":100.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("CURRENCY_MISMATCH"));
+
+        // Valid settlement request + idempotent replay + hash mismatch
+        when(walletClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-M", ownerId, UUID.randomUUID(), "MERCHANT", "INR",
+                new BigDecimal("1000.0000"), "ACTIVE", 0L, now));
+
+        MvcResult first = mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-replay-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":200.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String settlementId = objectMapper.readTree(first.getResponse().getContentAsString()).get("id").asText();
+
+        // Replay with canonically equivalent payload (200 vs 200.00) -> returns existing without posting again
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-replay-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currency\":\"INR\",\"amount\":200}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(settlementId))
+                .andExpect(jsonPath("$.journalId").value(settlementJournalId.toString()));
+
+        verify(walletClient, times(1)).postJournal(any());
+
+        // Same key with different amount -> 409 IDEMPOTENCY_KEY_REUSED
+        mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-replay-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":250.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("IDEMPOTENCY_KEY_REUSED"));
+
+        // decision == REQUESTED -> 422; unknown settlementId -> 404
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + settlementId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REQUESTED\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_SETTLEMENT_DECISION"));
+
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + UUID.randomUUID() + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("SETTLEMENT_NOT_FOUND"));
+    }
+
+    @Test
+    void reversalPendingBlocksPaidAndRecoversCleanlyOnDuplicateReversalJournal() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID settlementSystemId = UUID.randomUUID();
+        UUID settlementJournalId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        when(walletClient.provisionMerchantWallet(any(UUID.class), eq(ownerId), eq("INR")))
+                .thenReturn(merchantWalletId);
+        when(walletClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-M", ownerId, UUID.randomUUID(), "MERCHANT", "INR",
+                new BigDecimal("1000.0000"), "ACTIVE", 0L, now));
+        when(walletClient.getSystemAccount("SYSTEM_SETTLEMENT", "INR")).thenReturn(new AccountSnapshot(
+                settlementSystemId, "PFW-SET", null, null, "SYSTEM_SETTLEMENT", "INR",
+                BigDecimal.ZERO, "ACTIVE", 0L, now));
+        when(walletClient.postJournal(any(JournalPostingPayload.class)))
+                .thenAnswer(inv -> {
+                    JournalPostingPayload p = inv.getArgument(0);
+                    return new JournalPostingResponse(settlementJournalId, p.referenceCode(), p.txType(), p.currency(), now);
+                })
+                .thenThrow(new PayFlowException(HttpStatus.BAD_GATEWAY, "LEDGER_DOWN", "Downstream Error", "502") {
+                })
+                .thenThrow(new ConflictException("DUPLICATE_JOURNAL_REFERENCE", "Already posted"));
+
+        String userToken = mintToken(ownerId, Set.of(RoleName.ROLE_USER));
+        String merchantToken = mintToken(ownerId, Set.of(RoleName.ROLE_MERCHANT));
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+
+        mockMvc.perform(post("/api/v1/merchants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessName\":\"Recovery Cafe\",\"businessCategory\":\"FOOD\",\"defaultCurrency\":\"INR\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult created = mockMvc.perform(post("/api/v1/merchants/me/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "stl-recover-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":350.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID settlementId = UUID.fromString(
+                objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText());
+
+        // First REJECTED fails with 502 -> reversal_pending remains true
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + settlementId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REJECTED\"}"))
+                .andExpect(status().isBadGateway());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT reversal_pending FROM settlement_payouts WHERE id = ?", Boolean.class, settlementId))
+                .isTrue();
+
+        // Concurrent PAID / APPROVED blocked while reversal_pending is true
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + settlementId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"PAID\",\"bankReference\":\"UTR111\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("SETTLEMENT_REVERSAL_IN_PROGRESS"));
+
+        // Retry REJECTED hits 409 DUPLICATE_JOURNAL_REFERENCE -> recovers cleanly and marks REJECTED
+        mockMvc.perform(patch("/api/v1/admin/settlements/" + settlementId + "/decision")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REJECTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT reversal_pending FROM settlement_payouts WHERE id = ?", Boolean.class, settlementId))
+                .isFalse();
     }
 
     private static String mintToken(UUID userId, Set<RoleName> roles) {

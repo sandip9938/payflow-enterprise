@@ -1,5 +1,6 @@
 package com.payflow.merchant.domain;
 
+import com.payflow.common.exception.ConflictException;
 import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.persistence.BaseEntity;
 import com.payflow.common.util.MoneyUtils;
@@ -60,6 +61,15 @@ public class SettlementPayout extends BaseEntity {
     @Column(name = "reviewed_by")
     private UUID reviewedBy;
 
+    @Column(name = "reference_code", length = 64, updatable = false)
+    private String referenceCode;
+
+    @Column(name = "request_hash", length = 64, updatable = false)
+    private String requestHash;
+
+    @Column(name = "reversal_pending", nullable = false)
+    private boolean reversalPending;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -91,8 +101,21 @@ public class SettlementPayout extends BaseEntity {
         this.paymentId = Objects.requireNonNull(journalId, "journalId must not be null");
     }
 
+    public void attachIdempotencyMetadata(String referenceCode, String requestHash) {
+        this.referenceCode = Objects.requireNonNull(referenceCode, "referenceCode must not be null");
+        this.requestHash = Objects.requireNonNull(requestHash, "requestHash must not be null");
+    }
+
+    public void markReversalPending() {
+        if (!canReject()) {
+            throw invalidTransition(SettlementStatus.REJECTED);
+        }
+        this.reversalPending = true;
+    }
+
     public void approve(UUID adminUserId) {
         Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        ensureNoReversalInProgress();
         if (this.status != SettlementStatus.REQUESTED) {
             throw invalidTransition(SettlementStatus.APPROVED);
         }
@@ -102,6 +125,7 @@ public class SettlementPayout extends BaseEntity {
 
     public void markPaid(UUID adminUserId, String bankReference) {
         Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        ensureNoReversalInProgress();
         if (this.status != SettlementStatus.REQUESTED && this.status != SettlementStatus.APPROVED) {
             throw invalidTransition(SettlementStatus.PAID);
         }
@@ -119,7 +143,18 @@ public class SettlementPayout extends BaseEntity {
             throw invalidTransition(SettlementStatus.REJECTED);
         }
         this.status = SettlementStatus.REJECTED;
+        this.reversalPending = false;
         this.reviewedBy = adminUserId;
+    }
+
+    private void ensureNoReversalInProgress() {
+        if (this.reversalPending) {
+            throw new ConflictException(
+                    "SETTLEMENT_REVERSAL_IN_PROGRESS",
+                    "Settlement Reversal In Progress",
+                    "A rejection reversal is currently in progress for this settlement payout."
+            );
+        }
     }
 
     public boolean canReject() {
@@ -180,6 +215,18 @@ public class SettlementPayout extends BaseEntity {
 
     public UUID getReviewedBy() {
         return reviewedBy;
+    }
+
+    public String getReferenceCode() {
+        return referenceCode;
+    }
+
+    public String getRequestHash() {
+        return requestHash;
+    }
+
+    public boolean isReversalPending() {
+        return reversalPending;
     }
 
     public Long getVersion() {
