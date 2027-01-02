@@ -7,6 +7,7 @@ import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.PayFlowException;
 import com.payflow.common.util.HashUtils;
 import com.payflow.common.util.MoneyUtils;
+import com.payflow.common.web.CorrelationIdFilter;
 import com.payflow.payment.api.dto.DepositRequest;
 import com.payflow.payment.api.dto.DepositResponse;
 import com.payflow.payment.domain.Payment;
@@ -21,13 +22,17 @@ import com.payflow.payment.repository.PaymentRepository;
 import com.payflow.payment.security.RoleName;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -42,6 +47,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PaymentService {
 
     public static final String DEPOSIT_ENDPOINT = "POST /api/v1/payments/deposits";
+    private static final String DEPOSIT_INSTANCE_PATH = "/api/v1/payments/deposits";
+    private static final String ERROR_TYPE_PREFIX = "https://api.payflow.dev/errors/";
+    private static final String UNKNOWN_CORRELATION_ID = "unknown";
     private static final int MAX_DEPOSIT_SCALE = 2;
     private static final String SYSTEM_CLEARING = "SYSTEM_CLEARING";
     private static final String ACTIVE_STATUS = "ACTIVE";
@@ -104,12 +112,20 @@ public class PaymentService {
 
         UUID recordId = ((IdempotencyAcquireResult.Acquired) acquireResult).recordId();
         UUID paymentId = null;
+        boolean postingAttempted = false;
         try {
             AccountSnapshot target = walletLedgerClient.getAccount(request.accountId());
             if (!callerRoles.contains(RoleName.ROLE_ADMIN) && !callerUserId.equals(target.ownerUserId())) {
                 throw new ForbiddenOperationException(
                         "ACCOUNT_ACCESS_DENIED",
                         "You do not have permission to deposit into this account."
+                );
+            }
+            if (target.accountType() != null && target.accountType().startsWith("SYSTEM_")) {
+                throw new BusinessRuleException(
+                        "SYSTEM_ACCOUNT_DEPOSIT_NOT_ALLOWED",
+                        "Invalid Target Account",
+                        "Deposits cannot target platform system accounts."
                 );
             }
             if (!ACTIVE_STATUS.equals(target.status())) {
@@ -173,6 +189,7 @@ public class PaymentService {
                             new JournalPostingPayload.Leg(target.id(), "CREDIT", ledgerAmount)
                     )
             );
+            postingAttempted = true;
             JournalPostingResponse journal = walletLedgerClient.postJournal(payload);
 
             BigDecimal newBalance = journal.entries().stream()
@@ -210,6 +227,15 @@ public class PaymentService {
                     paymentId, externalRef, journal.journalId(), target.id(), currency);
             return new PaymentHttpResult(HttpStatus.CREATED.value(), responseJson);
         } catch (PayFlowException ex) {
+            if (ex.getStatus().is5xxServerError()) {
+                if (postingAttempted) {
+                    log.error("Ambiguous downstream failure during ledger posting; leaving payment PROCESSING and key IN_PROGRESS [paymentId={}, recordId={}, errorCode={}, status={}]",
+                            paymentId, recordId, ex.getErrorCode(), ex.getStatus().value());
+                } else {
+                    idempotencyService.markFailed(recordId, null, null);
+                }
+                throw ex;
+            }
             recordFailure(paymentId, recordId, ex);
             throw ex;
         }
@@ -225,12 +251,20 @@ public class PaymentService {
                         }
                     }));
         }
-        String failureBody = serializeJson(Map.of(
-                "status", ex.getStatus().value(),
-                "title", ex.getTitle(),
-                "detail", ex.getMessage(),
-                "errorCode", ex.getErrorCode()
-        ));
+        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
+        if (correlationId == null || correlationId.isBlank()) {
+            correlationId = UNKNOWN_CORRELATION_ID;
+        }
+        Map<String, Object> problem = new LinkedHashMap<>();
+        problem.put("type", ERROR_TYPE_PREFIX + ex.getErrorCode().toLowerCase(Locale.ROOT).replace('_', '-'));
+        problem.put("title", ex.getTitle());
+        problem.put("status", ex.getStatus().value());
+        problem.put("detail", ex.getMessage());
+        problem.put("instance", DEPOSIT_INSTANCE_PATH);
+        problem.put("errorCode", ex.getErrorCode());
+        problem.put("correlationId", correlationId);
+        problem.put("timestamp", Instant.now().toString());
+        String failureBody = serializeJson(problem);
         idempotencyService.markFailed(recordId, ex.getStatus().value(), failureBody);
     }
 

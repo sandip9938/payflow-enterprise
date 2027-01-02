@@ -56,6 +56,13 @@ final class InternalClientSupport {
             case FORBIDDEN -> new ForbiddenOperationException(errorCode, detail);
             case CONFLICT -> new ConflictException(errorCode, detail);
             case UNPROCESSABLE_ENTITY -> new BusinessRuleException(errorCode, detail);
+            case UNAUTHORIZED -> new PayFlowException(
+                    HttpStatus.BAD_GATEWAY,
+                    "DOWNSTREAM_AUTH_ERROR",
+                    "Downstream Service Error",
+                    "Internal downstream authentication failed."
+            ) {
+            };
             default -> new PayFlowException(
                     effectiveStatus,
                     errorCode,

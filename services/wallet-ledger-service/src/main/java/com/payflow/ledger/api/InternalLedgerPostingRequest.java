@@ -4,6 +4,7 @@ import com.payflow.ledger.domain.JournalTxType;
 import com.payflow.ledger.domain.LedgerDirection;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -48,6 +49,7 @@ public record InternalLedgerPostingRequest(
 
             @NotNull(message = "amount is required")
             @DecimalMin(value = "0.0001", message = "amount must be positive")
+            @Digits(integer = 15, fraction = 4, message = "amount must fit within NUMERIC(19, 4)")
             BigDecimal amount
     ) {
     }

@@ -44,8 +44,11 @@ public class PaymentController {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         Set<RoleName> currentRoles = SecurityUtils.getCurrentUserRoles();
         PaymentHttpResult result = paymentService.deposit(currentUserId, currentRoles, idempotencyKey, request);
+        MediaType contentType = result.status() >= 400
+                ? MediaType.APPLICATION_PROBLEM_JSON
+                : MediaType.APPLICATION_JSON;
         return ResponseEntity.status(result.status())
-                .contentType(MediaType.APPLICATION_JSON)
+                .contentType(contentType)
                 .body(result.body());
     }
 }

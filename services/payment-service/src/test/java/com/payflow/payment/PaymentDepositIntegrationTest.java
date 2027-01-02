@@ -6,9 +6,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.payflow.common.exception.PayFlowException;
 import com.payflow.payment.integration.KycLimitsClient;
 import com.payflow.payment.integration.KycLimitsClient.KycLimitsSnapshot;
 import com.payflow.payment.integration.WalletLedgerClient;
@@ -35,6 +37,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -200,6 +203,146 @@ class PaymentDepositIntegrationTest extends AbstractIntegrationTest {
 
         verify(walletLedgerClient, times(0)).postJournal(any());
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM payments", Integer.class)).isZero();
+    }
+
+    @Test
+    void replayingFailedDepositReturnsProblemJsonWithFullRfc7807Fields() throws Exception {
+        UUID aliceId = UUID.randomUUID();
+        UUID walletId = UUID.randomUUID();
+        String token = mintToken(aliceId, Set.of(RoleName.ROLE_USER));
+        String body = "{\"accountId\":\"" + walletId + "\",\"amount\":100.00,\"currency\":\"INR\"}";
+
+        when(walletLedgerClient.getAccount(walletId))
+                .thenReturn(account(walletId, aliceId, "INR", "FROZEN"));
+
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-replay-fail-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
+
+        // Replay hits cached failure in idempotency_keys and returns full RFC 7807 problem+json
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-replay-fail-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/account-not-active"))
+                .andExpect(jsonPath("$.title").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").isNotEmpty())
+                .andExpect(jsonPath("$.instance").value("/api/v1/payments/deposits"))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"))
+                .andExpect(jsonPath("$.correlationId").isNotEmpty())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
+
+        verify(walletLedgerClient, times(1)).getAccount(walletId);
+    }
+
+    @Test
+    void adminCanDepositToUserWalletButNotSystemAccountAndCrossUserIsDenied() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID aliceId = UUID.randomUUID();
+        UUID bobId = UUID.randomUUID();
+        UUID aliceWalletId = UUID.randomUUID();
+        UUID clearingId = UUID.randomUUID();
+        UUID journalId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String bobToken = mintToken(bobId, Set.of(RoleName.ROLE_USER));
+
+        when(walletLedgerClient.getAccount(aliceWalletId))
+                .thenReturn(account(aliceWalletId, aliceId, "INR", "ACTIVE"));
+        when(walletLedgerClient.getSystemAccount("SYSTEM_CLEARING", "INR"))
+                .thenReturn(account(clearingId, null, "INR", "ACTIVE"));
+        when(walletLedgerClient.getAccount(clearingId))
+                .thenReturn(account(clearingId, null, "INR", "ACTIVE"));
+        when(kycLimitsClient.getLimits(aliceId))
+                .thenReturn(new KycLimitsSnapshot(
+                        aliceId, "TIER_0", "UNVERIFIED",
+                        new BigDecimal("1000.00"), new BigDecimal("2000.00"), new BigDecimal("5000.00")));
+        when(walletLedgerClient.postJournal(any(JournalPostingPayload.class)))
+                .thenReturn(new JournalPostingResponse(
+                        journalId, "PAY-DEP-ADMIN", "DEPOSIT", "INR", now,
+                        List.of(
+                                new JournalPostingResponse.Entry(UUID.randomUUID(), clearingId, "DEBIT",
+                                        new BigDecimal("200.0000"), new BigDecimal("-200.0000"), now),
+                                new JournalPostingResponse.Entry(UUID.randomUUID(), aliceWalletId, "CREDIT",
+                                        new BigDecimal("200.0000"), new BigDecimal("200.0000"), now)
+                        )));
+
+        // Cross-user deposit by Bob into Alice's wallet -> 403 ACCOUNT_ACCESS_DENIED
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-cross-user-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"" + aliceWalletId + "\",\"amount\":200.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_ACCESS_DENIED"));
+
+        // Admin deposit into SYSTEM_CLEARING -> 422 SYSTEM_ACCOUNT_DEPOSIT_NOT_ALLOWED
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-sys-admin-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"" + clearingId + "\",\"amount\":200.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("SYSTEM_ACCOUNT_DEPOSIT_NOT_ALLOWED"));
+
+        // Admin deposit into Alice's wallet -> 201 SUCCEEDED
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-alice-admin-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"" + aliceWalletId + "\",\"amount\":200.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.journalId").value(journalId.toString()));
+
+        verify(walletLedgerClient, times(1)).postJournal(any());
+    }
+
+    @Test
+    void badGatewayDuringPostJournalLeavesPaymentProcessingAndKeyInProgress() throws Exception {
+        UUID aliceId = UUID.randomUUID();
+        UUID walletId = UUID.randomUUID();
+        UUID clearingId = UUID.randomUUID();
+        String token = mintToken(aliceId, Set.of(RoleName.ROLE_USER));
+
+        when(walletLedgerClient.getAccount(walletId))
+                .thenReturn(account(walletId, aliceId, "INR", "ACTIVE"));
+        when(walletLedgerClient.getSystemAccount("SYSTEM_CLEARING", "INR"))
+                .thenReturn(account(clearingId, null, "INR", "ACTIVE"));
+        when(kycLimitsClient.getLimits(aliceId))
+                .thenReturn(new KycLimitsSnapshot(
+                        aliceId, "TIER_0", "UNVERIFIED",
+                        new BigDecimal("1000.00"), new BigDecimal("2000.00"), new BigDecimal("5000.00")));
+        when(walletLedgerClient.postJournal(any(JournalPostingPayload.class)))
+                .thenThrow(new PayFlowException(
+                        HttpStatus.BAD_GATEWAY, "LEDGER_POST_FAILED", "Downstream Service Error", "Bad gateway") {
+                });
+
+        mockMvc.perform(post("/api/v1/payments/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "dep-502-it-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"" + walletId + "\",\"amount\":300.00,\"currency\":\"INR\"}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.errorCode").value("LEDGER_POST_FAILED"));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM payments", String.class))
+                .isEqualTo("PROCESSING");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM idempotency_keys WHERE idempotency_key = 'dep-502-it-001'", String.class))
+                .isEqualTo("IN_PROGRESS");
     }
 
     private static AccountSnapshot account(UUID id, UUID ownerId, String currency, String status) {
