@@ -1,5 +1,6 @@
 package com.payflow.account.domain;
 
+import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.persistence.BaseEntity;
 import com.payflow.common.util.MoneyUtils;
 import jakarta.persistence.Column;
@@ -186,8 +187,27 @@ public class Account extends BaseEntity {
         return accountType.isSystemAccount();
     }
 
+    /**
+     * Transitions the account status while enforcing lifecycle invariants:
+     * same-status transitions and any transition out of {@link AccountStatus#CLOSED} are rejected.
+     */
     public void updateStatus(AccountStatus newStatus) {
-        this.status = Objects.requireNonNull(newStatus, "newStatus must not be null");
+        AccountStatus target = Objects.requireNonNull(newStatus, "newStatus must not be null");
+        if (this.status == target) {
+            throw new InvalidStateTransitionException(
+                    "INVALID_ACCOUNT_STATUS_TRANSITION",
+                    "Invalid Account Status Transition",
+                    "Account is already in status " + target + "."
+            );
+        }
+        if (this.status == AccountStatus.CLOSED) {
+            throw new InvalidStateTransitionException(
+                    "ACCOUNT_CLOSED",
+                    "Account Already Closed",
+                    "Cannot transition account from CLOSED to " + target + "."
+            );
+        }
+        this.status = target;
     }
 
     private static String requireAccountNumber(String accountNumber) {

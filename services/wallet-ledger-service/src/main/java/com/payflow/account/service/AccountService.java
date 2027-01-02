@@ -1,12 +1,18 @@
 package com.payflow.account.service;
 
 import com.payflow.account.domain.Account;
+import com.payflow.account.domain.AccountStatus;
 import com.payflow.account.domain.AccountType;
 import com.payflow.account.repository.AccountRepository;
+import com.payflow.account.security.RoleName;
+import com.payflow.common.exception.BusinessRuleException;
+import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.ResourceNotFoundException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -139,6 +145,83 @@ public class AccountService {
                     winner.getId(), merchantId, normalizedCurrency);
             return new AccountProvisioningResult(winner, false);
         }
+    }
+
+    /**
+     * Lists all wallet accounts owned by the specified user, ordered oldest first.
+     */
+    @Transactional(readOnly = true)
+    public List<Account> listAccountsForUser(UUID callerUserId) {
+        Objects.requireNonNull(callerUserId, "callerUserId must not be null");
+        return accountRepository.findAllByOwnerUserIdOrderByCreatedAtAsc(callerUserId);
+    }
+
+    /**
+     * Returns account details after enforcing ownership authorization:
+     * {@code ROLE_ADMIN} and {@code ROLE_AUDITOR} may inspect any account, while other callers
+     * may only inspect accounts where {@code ownerUserId} matches {@code callerUserId}.
+     */
+    @Transactional(readOnly = true)
+    public Account getAccountForCaller(UUID accountId, UUID callerUserId, Set<RoleName> callerRoles) {
+        Objects.requireNonNull(accountId, "accountId must not be null");
+        Objects.requireNonNull(callerUserId, "callerUserId must not be null");
+        Objects.requireNonNull(callerRoles, "callerRoles must not be null");
+
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "ACCOUNT_NOT_FOUND",
+                        "Account " + accountId + " was not found."
+                ));
+
+        boolean privilegedReader = callerRoles.contains(RoleName.ROLE_ADMIN)
+                || callerRoles.contains(RoleName.ROLE_AUDITOR);
+        if (!privilegedReader && !callerUserId.equals(account.getOwnerUserId())) {
+            log.warn("Denied cross-account read [accountId={}, callerUserId={}]", accountId, callerUserId);
+            throw new ForbiddenOperationException(
+                    "ACCOUNT_ACCESS_DENIED",
+                    "You do not have permission to access this account."
+            );
+        }
+        return account;
+    }
+
+    /**
+     * Updates the lifecycle status ({@code ACTIVE}, {@code FROZEN}, or {@code CLOSED}) of a
+     * non-system wallet account under a pessimistic row lock so concurrent updates serialize cleanly.
+     */
+    @Transactional
+    public Account updateAccountStatus(
+            UUID accountId,
+            UUID adminUserId,
+            AccountStatus targetStatus,
+            String reason
+    ) {
+        Objects.requireNonNull(accountId, "accountId must not be null");
+        Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        Objects.requireNonNull(targetStatus, "targetStatus must not be null");
+
+        Account account = accountRepository.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "ACCOUNT_NOT_FOUND",
+                        "Account " + accountId + " was not found."
+                ));
+
+        if (account.isSystemAccount()) {
+            throw new BusinessRuleException(
+                    "SYSTEM_ACCOUNT_IMMUTABLE_STATUS",
+                    "System Account Status Immutable",
+                    "Platform system accounts cannot be frozen or closed."
+            );
+        }
+
+        AccountStatus previousStatus = account.getStatus();
+        account.updateStatus(targetStatus);
+        Account saved = accountRepository.saveAndFlush(account);
+
+        boolean hasReason = reason != null && !reason.isBlank();
+        log.info("Updated account status [accountId={}, adminUserId={}, fromStatus={}, toStatus={}, version={}, hasReason={}]",
+                saved.getId(), adminUserId, previousStatus, saved.getStatus(), saved.getVersion(), hasReason);
+        return saved;
     }
 
     /**
