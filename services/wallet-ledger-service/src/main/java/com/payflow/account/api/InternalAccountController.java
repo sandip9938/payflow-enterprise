@@ -1,18 +1,23 @@
 package com.payflow.account.api;
 
+import com.payflow.account.domain.AccountType;
 import com.payflow.account.service.AccountProvisioningResult;
 import com.payflow.account.service.AccountService;
 import jakarta.validation.Valid;
 import java.util.Objects;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Internal service-to-service endpoint for idempotent wallet provisioning.
+ * Internal service-to-service endpoints for idempotent wallet provisioning and account lookup.
  * Intentionally excluded from API Gateway routes; authentication via
  * {@code X-Internal-Service-Token} is enforced before payload parsing and validation by
  * {@link InternalServiceAuthInterceptor}.
@@ -39,5 +44,25 @@ public class InternalAccountController {
                 accountService.provisionPersonalWallet(request.ownerUserId(), request.currency());
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(AccountSummaryResponse.from(result.account()));
+    }
+
+    /**
+     * Retrieves an account by ID for internal orchestration services (e.g., {@code payment-service}).
+     */
+    @GetMapping("/{accountId}")
+    public ResponseEntity<AccountSummaryResponse> getAccountById(@PathVariable UUID accountId) {
+        return ResponseEntity.ok(AccountSummaryResponse.from(accountService.getAccountById(accountId)));
+    }
+
+    /**
+     * Resolves a seeded platform system account for the requested currency.
+     */
+    @GetMapping("/system")
+    public ResponseEntity<AccountSummaryResponse> getSystemAccount(
+            @RequestParam AccountType accountType,
+            @RequestParam String currency
+    ) {
+        return ResponseEntity.ok(AccountSummaryResponse.from(
+                accountService.getSystemAccount(accountType, currency)));
     }
 }

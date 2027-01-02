@@ -232,6 +232,19 @@ public class AccountService {
     }
 
     /**
+     * Looks up any account by ID without ownership filtering (for authenticated internal S2S flows).
+     */
+    @Transactional(readOnly = true)
+    public Account getAccountById(UUID accountId) {
+        Objects.requireNonNull(accountId, "accountId must not be null");
+        return accountRepository.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "ACCOUNT_NOT_FOUND",
+                        "Account " + accountId + " was not found."
+                ));
+    }
+
+    /**
      * Looks up a seeded platform system account for the requested currency.
      */
     @Transactional(readOnly = true)
