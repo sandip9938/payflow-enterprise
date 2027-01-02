@@ -238,6 +238,20 @@ class AccountControllersWebMvcTest {
                         .content(objectMapper.writeValueAsString(Map.of("status", "CLOSED"))))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.errorCode").value("SYSTEM_ACCOUNT_IMMUTABLE_STATUS"));
+
+        UUID fundedAccountId = UUID.randomUUID();
+        when(accountService.updateAccountStatus(fundedAccountId, adminId, AccountStatus.CLOSED, null))
+                .thenThrow(new BusinessRuleException(
+                        "ACCOUNT_NON_ZERO_BALANCE",
+                        "Account Has Non-Zero Balance",
+                        "Cannot close an account with a non-zero balance."));
+        mockMvc.perform(patch("/api/v1/admin/accounts/" + fundedAccountId + "/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("status", "CLOSED"))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NON_ZERO_BALANCE"));
     }
 
     @Test

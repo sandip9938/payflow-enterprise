@@ -225,9 +225,10 @@ class AccountServiceTest {
     void listAccountsForUserDelegatesToRepository() {
         UUID userId = UUID.randomUUID();
         Account wallet = Account.createPersonal(generator.forPersonalWallet(userId, "INR"), userId, "INR");
-        when(accountRepository.findAllByOwnerUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(wallet));
+        when(accountRepository.findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(userId)).thenReturn(List.of(wallet));
 
         assertThat(accountService.listAccountsForUser(userId)).containsExactly(wallet);
+        verify(accountRepository).findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(userId);
     }
 
     @Test

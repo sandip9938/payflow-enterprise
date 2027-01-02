@@ -1,5 +1,6 @@
 package com.payflow.account.domain;
 
+import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.persistence.BaseEntity;
 import com.payflow.common.util.MoneyUtils;
@@ -189,7 +190,10 @@ public class Account extends BaseEntity {
 
     /**
      * Transitions the account status while enforcing lifecycle invariants:
-     * same-status transitions and any transition out of {@link AccountStatus#CLOSED} are rejected.
+     * same-status transitions and any transition out of {@link AccountStatus#CLOSED} are rejected
+     * with {@link InvalidStateTransitionException}, and closing a non-system account with a
+     * non-zero balance is rejected with {@link BusinessRuleException} ({@code ACCOUNT_NON_ZERO_BALANCE}).
+     * {@link AccountStatus#FROZEN} remains allowed for accounts with non-zero balances.
      */
     public void updateStatus(AccountStatus newStatus) {
         AccountStatus target = Objects.requireNonNull(newStatus, "newStatus must not be null");
@@ -205,6 +209,13 @@ public class Account extends BaseEntity {
                     "ACCOUNT_CLOSED",
                     "Account Already Closed",
                     "Cannot transition account from CLOSED to " + target + "."
+            );
+        }
+        if (target == AccountStatus.CLOSED && !isSystemAccount() && this.balance.signum() > 0) {
+            throw new BusinessRuleException(
+                    "ACCOUNT_NON_ZERO_BALANCE",
+                    "Account Has Non-Zero Balance",
+                    "Cannot close an account with a non-zero balance. Freeze the account or withdraw funds first."
             );
         }
         this.status = target;

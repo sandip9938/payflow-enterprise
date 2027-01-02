@@ -148,12 +148,13 @@ public class AccountService {
     }
 
     /**
-     * Lists all wallet accounts owned by the specified user, ordered oldest first.
+     * Lists all wallet accounts owned by the specified user, ordered deterministically by
+     * {@code created_at ASC, id ASC}.
      */
     @Transactional(readOnly = true)
     public List<Account> listAccountsForUser(UUID callerUserId) {
         Objects.requireNonNull(callerUserId, "callerUserId must not be null");
-        return accountRepository.findAllByOwnerUserIdOrderByCreatedAtAsc(callerUserId);
+        return accountRepository.findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(callerUserId);
     }
 
     /**
@@ -188,6 +189,12 @@ public class AccountService {
     /**
      * Updates the lifecycle status ({@code ACTIVE}, {@code FROZEN}, or {@code CLOSED}) of a
      * non-system wallet account under a pessimistic row lock so concurrent updates serialize cleanly.
+     *
+     * <p>Closing a non-system account with a non-zero balance is rejected with
+     * {@link BusinessRuleException} ({@code ACCOUNT_NON_ZERO_BALANCE}); {@code FROZEN} remains
+     * allowed on funded accounts. The optional {@code reason} parameter is validated and accepted
+     * for forward compatibility, intentionally omitted from application logs for free-text/PII
+     * hygiene, and will be persisted to immutable {@code audit_logs} in Issue #25.</p>
      */
     @Transactional
     public Account updateAccountStatus(

@@ -85,6 +85,118 @@ class JwtTokenVerifierTest {
     }
 
     @Test
+    void rejectsUnsupportedAlgorithmMissingRequiredClaimsInvalidWindowRolesAndBlankTokens() {
+        String userId = UUID.randomUUID().toString();
+        Instant exp = NOW.plus(Duration.ofMinutes(15));
+
+        // 48-byte key valid for both HS256 and HS384 so HS384 signing itself succeeds
+        String hs384Secret = Base64.getEncoder().encodeToString(
+                "0123456789abcdef0123456789abcdef0123456789abcdef".getBytes());
+        JwtTokenVerifier hs384Verifier =
+                new JwtTokenVerifier(new JwtProperties(hs384Secret, ISSUER), clock);
+        SecretKey hs384Key = Keys.hmacShaKeyFor(Base64.getDecoder().decode(hs384Secret));
+        String hs384Token = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(exp))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(hs384Key, Jwts.SIG.HS384)
+                .compact();
+        assertInvalidToken(() -> hs384Verifier.parseAndValidate(hs384Token));
+
+        SecretKey testKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(TEST_SECRET));
+
+        // Missing and blank jti
+        String missingJti = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(exp))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(missingJti));
+
+        String blankJti = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id("   ")
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(exp))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(blankJti));
+
+        // Missing iat
+        String missingIat = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id(UUID.randomUUID().toString())
+                .expiration(Date.from(exp))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(missingIat));
+
+        // Missing exp
+        String missingExp = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(NOW))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, List.of("ROLE_USER"))
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(missingExp));
+
+        // exp equal to iat and exp before iat
+        String expEqualsIat = signToken(TEST_SECRET, ISSUER, userId, NOW, NOW, List.of("ROLE_USER"));
+        assertInvalidToken(() -> verifier.parseAndValidate(expEqualsIat));
+
+        Instant futureIat = NOW.plus(Duration.ofMinutes(10));
+        String expBeforeIat = signToken(TEST_SECRET, ISSUER, userId,
+                futureIat, futureIat.minus(Duration.ofSeconds(1)), List.of("ROLE_USER"));
+        assertInvalidToken(() -> verifier.parseAndValidate(expBeforeIat));
+
+        // Missing roles claim and non-collection roles claim
+        String missingRoles = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(exp))
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(missingRoles));
+
+        String nonCollectionRoles = Jwts.builder()
+                .issuer(ISSUER)
+                .subject(userId)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(exp))
+                .claim(JwtTokenVerifier.CLAIM_ROLES, "ROLE_USER")
+                .signWith(testKey, Jwts.SIG.HS256)
+                .compact();
+        assertInvalidToken(() -> verifier.parseAndValidate(nonCollectionRoles));
+
+        // Null and blank tokens
+        assertInvalidToken(() -> verifier.parseAndValidate(null));
+        assertInvalidToken(() -> verifier.parseAndValidate(""));
+        assertInvalidToken(() -> verifier.parseAndValidate("   "));
+    }
+
+    private static void assertInvalidToken(Runnable action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOf(InvalidJwtException.class)
+                .extracting("errorCode")
+                .isEqualTo(InvalidJwtException.CODE_INVALID_TOKEN);
+    }
+
+    @Test
     void validatesSecretLengthAndRedactsPropertiesToString() {
         String shortSecret = Base64.getEncoder().encodeToString("too-short".getBytes());
         assertThatThrownBy(() -> new JwtTokenVerifier(new JwtProperties(shortSecret, ISSUER), clock))

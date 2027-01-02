@@ -36,7 +36,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     Optional<Account> findByAccountTypeAndCurrency(AccountType accountType, String currency);
 
-    List<Account> findAllByOwnerUserIdOrderByCreatedAtAsc(UUID ownerUserId);
+    List<Account> findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(UUID ownerUserId);
 
     boolean existsByOwnerUserIdAndAccountTypeAndCurrency(
             UUID ownerUserId,

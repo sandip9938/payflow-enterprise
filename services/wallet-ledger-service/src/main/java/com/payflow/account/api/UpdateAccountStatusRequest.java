@@ -7,6 +7,11 @@ import jakarta.validation.constraints.Size;
 /**
  * Request payload for an administrator updating a wallet account's status
  * ({@code ACTIVE}, {@code FROZEN}, or {@code CLOSED}).
+ *
+ * <p>The optional {@code reason} field is validated and accepted for forward compatibility.
+ * It is not persisted yet (pending immutable {@code audit_logs} introduced in Issue #25) and is
+ * intentionally omitted from application logs and {@link #toString()} to avoid logging free-text
+ * or PII.</p>
  */
 public record UpdateAccountStatusRequest(
         @NotNull(message = "Status is required")

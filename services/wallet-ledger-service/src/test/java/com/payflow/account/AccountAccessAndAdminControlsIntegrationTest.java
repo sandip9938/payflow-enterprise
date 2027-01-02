@@ -12,10 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payflow.account.domain.Account;
+import com.payflow.account.domain.AccountStatus;
 import com.payflow.account.domain.AccountType;
 import com.payflow.account.security.RoleName;
 import com.payflow.account.service.AccountService;
 import com.payflow.account.service.InternalServiceTokenVerifier;
+import com.payflow.common.exception.InvalidStateTransitionException;
+import com.payflow.common.web.CorrelationIdFilter;
 import com.payflow.support.AbstractIntegrationTest;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -41,7 +44,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 
 @AutoConfigureMockMvc
 class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTest {
@@ -126,6 +128,14 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errorCode").value("ACCOUNT_ACCESS_DENIED"));
 
+        // ROLE_MERCHANT requesting Alice's account receives 403
+        String merchantToken = mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_MERCHANT));
+        mockMvc.perform(get("/api/v1/accounts/" + aliceInr.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantToken))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_ACCESS_DENIED"));
+
         // Regular user cannot inspect platform system accounts
         mockMvc.perform(get("/api/v1/accounts/" + clearing.getId())
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken))
@@ -159,21 +169,43 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
         String tamperedToken = mintToken(WRONG_JWT_SECRET, aliceId, Set.of(RoleName.ROLE_USER),
                 Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
 
-        mockMvc.perform(get("/api/v1/accounts/" + alice.getId()))
+        String accountPath = "/api/v1/accounts/" + alice.getId();
+
+        mockMvc.perform(get(accountPath)
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-missing-jwt"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().exists(HttpHeaders.WWW_AUTHENTICATE))
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-missing-jwt"))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.correlationId").value("corr-missing-jwt"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.instance").value(accountPath))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/unauthorized"));
 
-        mockMvc.perform(get("/api/v1/accounts/" + alice.getId())
+        mockMvc.perform(get(accountPath)
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-expired-jwt")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.errorCode").value("TOKEN_EXPIRED"));
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-expired-jwt"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_EXPIRED"))
+                .andExpect(jsonPath("$.correlationId").value("corr-expired-jwt"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.instance").value(accountPath))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/token-expired"));
 
-        mockMvc.perform(get("/api/v1/accounts/" + alice.getId())
+        mockMvc.perform(get(accountPath)
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-invalid-jwt")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tamperedToken))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.errorCode").value("INVALID_TOKEN"));
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-invalid-jwt"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_TOKEN"))
+                .andExpect(jsonPath("$.correlationId").value("corr-invalid-jwt"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.instance").value(accountPath))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/invalid-token"));
     }
 
     @Test
@@ -200,17 +232,25 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                 .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
 
         // Non-ADMIN roles rejected (including account owner, merchant, and auditor)
+        int actorIdx = 0;
         for (String token : List.of(
                 mintToken(aliceId, Set.of(RoleName.ROLE_USER)),
                 mintToken(merchantUserId, Set.of(RoleName.ROLE_MERCHANT)),
                 mintToken(auditorId, Set.of(RoleName.ROLE_AUDITOR)))) {
+            String correlationId = "corr-admin-forbidden-" + (++actorIdx);
             mockMvc.perform(patch(statusUrl)
+                            .header(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(freezeBody))
                     .andExpect(status().isForbidden())
+                    .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId))
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+                    .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"))
+                    .andExpect(jsonPath("$.correlationId").value(correlationId))
+                    .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                    .andExpect(jsonPath("$.instance").value(statusUrl))
+                    .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/forbidden-operation"));
         }
 
         assertThat(jdbcTemplate.queryForObject(
@@ -218,6 +258,14 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                 .isEqualTo("ACTIVE");
 
         String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+
+        // ACTIVE -> ACTIVE rejected (409)
+        mockMvc.perform(patch(statusUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("status", "ACTIVE"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ACCOUNT_STATUS_TRANSITION"));
 
         // ACTIVE -> FROZEN
         mockMvc.perform(patch(statusUrl)
@@ -265,6 +313,60 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                     .andExpect(jsonPath("$.errorCode").value("ACCOUNT_CLOSED"));
         }
 
+        // FROZEN -> CLOSED succeeds on a zero-balance account
+        Account secondWallet = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        String secondUrl = "/api/v1/admin/accounts/" + secondWallet.getId() + "/status";
+        mockMvc.perform(patch(secondUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(freezeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FROZEN"));
+        mockMvc.perform(patch(secondUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("status", "CLOSED"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM accounts WHERE id = ?", String.class, secondWallet.getId()))
+                .isEqualTo("CLOSED");
+
+        // Non-zero balance prevents CLOSED (422) from both ACTIVE and FROZEN, while FROZEN succeeds
+        Account fundedWallet = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        jdbcTemplate.update("UPDATE accounts SET balance = 250.0000 WHERE id = ?", fundedWallet.getId());
+        String fundedUrl = "/api/v1/admin/accounts/" + fundedWallet.getId() + "/status";
+        String closeBody = objectMapper.writeValueAsString(Map.of("status", "CLOSED"));
+
+        mockMvc.perform(patch(fundedUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(closeBody))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NON_ZERO_BALANCE"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM accounts WHERE id = ?", String.class, fundedWallet.getId()))
+                .isEqualTo("ACTIVE");
+
+        mockMvc.perform(patch(fundedUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(freezeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FROZEN"));
+
+        mockMvc.perform(patch(fundedUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(closeBody))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NON_ZERO_BALANCE"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM accounts WHERE id = ?", String.class, fundedWallet.getId()))
+                .isEqualTo("FROZEN");
+
         // System account cannot be frozen or closed (422)
         mockMvc.perform(patch("/api/v1/admin/accounts/" + clearing.getId() + "/status")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
@@ -289,46 +391,39 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
     @Test
     void concurrentAdminStatusChangesSerializeWithoutLostUpdate() throws Exception {
         UUID ownerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
         Account wallet = accountService.provisionPersonalWallet(ownerId, "INR").account();
-        String adminToken = mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_ADMIN));
-        String url = "/api/v1/admin/accounts/" + wallet.getId() + "/status";
-        String freezeBody = objectMapper.writeValueAsString(Map.of("status", "FROZEN"));
-        String closeBody = objectMapper.writeValueAsString(Map.of("status", "CLOSED"));
 
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
 
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
-            Future<Integer> freezeFuture = executor.submit(() -> {
+            Future<String> freezeFuture = executor.submit(() -> {
                 ready.countDown();
                 assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                MvcResult result = mockMvc.perform(patch(url)
-                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(freezeBody))
-                        .andReturn();
-                return result.getResponse().getStatus();
+                try {
+                    accountService.updateAccountStatus(wallet.getId(), adminId, AccountStatus.FROZEN, null);
+                    return "FROZEN_APPLIED";
+                } catch (InvalidStateTransitionException ex) {
+                    return ex.getErrorCode();
+                }
             });
-            Future<Integer> closeFuture = executor.submit(() -> {
+            Future<AccountStatus> closeFuture = executor.submit(() -> {
                 ready.countDown();
                 assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                MvcResult result = mockMvc.perform(patch(url)
-                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(closeBody))
-                        .andReturn();
-                return result.getResponse().getStatus();
+                return accountService.updateAccountStatus(wallet.getId(), adminId, AccountStatus.CLOSED, null)
+                        .getStatus();
             });
 
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
 
-            int freezeStatus = freezeFuture.get(10, TimeUnit.SECONDS);
-            int closeStatus = closeFuture.get(10, TimeUnit.SECONDS);
+            String freezeOutcome = freezeFuture.get(10, TimeUnit.SECONDS);
+            AccountStatus closeOutcome = closeFuture.get(10, TimeUnit.SECONDS);
 
-            // Close always wins as terminal state: either freeze ran first (200, 200) or close ran first (409, 200)
-            assertThat(closeStatus).isEqualTo(200);
-            assertThat(freezeStatus).isIn(200, 409);
+            // Close always wins as terminal state: either freeze ran first (FROZEN_APPLIED) or close ran first (ACCOUNT_CLOSED)
+            assertThat(closeOutcome).isEqualTo(AccountStatus.CLOSED);
+            assertThat(freezeOutcome).isIn("FROZEN_APPLIED", "ACCOUNT_CLOSED");
         }
 
         assertThat(jdbcTemplate.queryForObject(
@@ -359,6 +454,19 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                         .content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.ownerUserId").value(ownerId.toString()));
+
+        // Valid internal token succeeds even when an invalid/expired Bearer JWT is also attached
+        UUID secondOwnerId = UUID.randomUUID();
+        String secondBody = """
+                {"ownerUserId":"%s","currency":"INR"}
+                """.formatted(secondOwnerId);
+        mockMvc.perform(post("/internal/v1/accounts/personal")
+                        .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, TEST_INTERNAL_TOKEN)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid.jwt.token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secondBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.ownerUserId").value(secondOwnerId.toString()));
     }
 
     private static String mintToken(UUID userId, Set<RoleName> roles) {
