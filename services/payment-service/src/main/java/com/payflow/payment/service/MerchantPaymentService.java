@@ -218,7 +218,9 @@ public class MerchantPaymentService {
 
             List<JournalPostingPayload.Leg> legs = new ArrayList<>(3);
             legs.add(new JournalPostingPayload.Leg(customer.id(), "DEBIT", ledgerAmount));
-            legs.add(new JournalPostingPayload.Leg(merchantWallet.id(), "CREDIT", netMerchantAmount));
+            if (netMerchantAmount.signum() > 0) {
+                legs.add(new JournalPostingPayload.Leg(merchantWallet.id(), "CREDIT", netMerchantAmount));
+            }
             if (feeRevenueAccount != null) {
                 legs.add(new JournalPostingPayload.Leg(feeRevenueAccount.id(), "CREDIT", feeAmount));
             }

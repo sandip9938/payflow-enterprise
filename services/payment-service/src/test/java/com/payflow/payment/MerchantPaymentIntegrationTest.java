@@ -193,4 +193,58 @@ class MerchantPaymentIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errorCode").value("MERCHANT_WALLET_MISMATCH"));
     }
+
+    @Test
+    void replaysCached422OnInsufficientFundsWithoutCallingLedgerAgain() throws Exception {
+        UUID merchantId = UUID.randomUUID();
+        UUID merchantOwnerId = UUID.randomUUID();
+        UUID merchantWalletId = UUID.randomUUID();
+        UUID customerWalletId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        when(walletLedgerClient.getAccount(customerWalletId)).thenReturn(new AccountSnapshot(
+                customerWalletId, "PFW-CUST", UUID.randomUUID(), null, "PERSONAL", "INR",
+                new BigDecimal("50.0000"), "ACTIVE", 0L, now));
+        when(walletLedgerClient.getAccount(merchantWalletId)).thenReturn(new AccountSnapshot(
+                merchantWalletId, "PFW-MERC", merchantOwnerId, merchantId, "MERCHANT", "INR",
+                new BigDecimal("0.0000"), "ACTIVE", 0L, now));
+
+        String body = """
+                {
+                  "merchantId": "%s",
+                  "merchantOwnerUserId": "%s",
+                  "merchantWalletAccountId": "%s",
+                  "feeBps": 150,
+                  "customerAccountId": "%s",
+                  "amount": 1000.00,
+                  "currency": "INR"
+                }
+                """.formatted(merchantId, merchantOwnerId, merchantWalletId, customerWalletId);
+
+        mockMvc.perform(post("/internal/v1/merchant-payments")
+                        .header(InternalPaymentWebMvcConfig.INTERNAL_TOKEN_HEADER, INTERNAL_TOKEN)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "mrc-replay-422")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("INSUFFICIENT_FUNDS"));
+
+        mockMvc.perform(post("/internal/v1/merchant-payments")
+                        .header(InternalPaymentWebMvcConfig.INTERNAL_TOKEN_HEADER, INTERNAL_TOKEN)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "mrc-replay-422")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/insufficient-funds"))
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.instance").value("/api/v1/merchant-payments"))
+                .andExpect(jsonPath("$.errorCode").value("INSUFFICIENT_FUNDS"))
+                .andExpect(jsonPath("$.correlationId").isNotEmpty())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
+
+        verify(walletLedgerClient, times(1)).getAccount(customerWalletId);
+        verify(walletLedgerClient, times(0)).postJournal(any());
+    }
 }

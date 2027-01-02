@@ -150,6 +150,20 @@ class MerchantPaymentControllerIntegrationTest extends AbstractIntegrationTest {
         assertThat(captor.getValue().merchantWalletAccountId()).isEqualTo(merchantWalletId);
         assertThat(captor.getValue().feeBps()).isEqualTo(150);
         assertThat(captor.getValue().amount()).isEqualByComparingTo(new BigDecimal("1000.00"));
+
+        // Unprovisioned merchant wallet -> 422 MERCHANT_WALLET_NOT_PROVISIONED (no paymentClient call)
+        org.mockito.Mockito.clearInvocations(paymentClient);
+        jdbcTemplate.update("UPDATE merchants SET wallet_account_id = NULL WHERE id = ?", merchantId);
+        mockMvc.perform(post("/api/v1/merchant-payments")
+                        .header(MerchantApiKeyAuthenticationFilter.API_KEY_HEADER, apiKey)
+                        .header(HttpPaymentOrchestrationClient.IDEMPOTENCY_KEY_HEADER, "chk-no-wallet")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("MERCHANT_WALLET_NOT_PROVISIONED"));
+
+        verifyNoInteractions(paymentClient);
     }
 
     private static String mintToken(UUID userId, Set<RoleName> roles) {
