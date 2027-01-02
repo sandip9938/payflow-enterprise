@@ -158,12 +158,14 @@ import { AccountSummary } from '../models/wallet.models';
       background: #fb7185;
     }
     .account-num {
-      font-size: clamp(1rem, 2.2vw, 1.24rem);
+      font-size: clamp(0.84rem, 1.4vw, 1.02rem);
       font-weight: 600;
-      letter-spacing: 0.12em;
+      letter-spacing: 0.06em;
       text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
       margin: 1.4rem 0;
-      word-break: break-word;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     :host-context([data-theme='light']) .account-num {
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);

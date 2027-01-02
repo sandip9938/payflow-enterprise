@@ -48,13 +48,25 @@
 | :---: | :---: |
 | ![Landing Dark](docs/screenshots/landing-dark.png) | ![Landing Light](docs/screenshots/landing-light.png) |
 
-| Wallet Dashboard & Cashflow (Dark) | Idempotent Send / Top-Up (Dark) |
+| Wallet Dashboard & Cashflow (Dark) | Wallet Dashboard & Cashflow (Light) |
 | :---: | :---: |
-| ![Wallet Dashboard](docs/screenshots/wallet-dashboard-dark.png) | ![Transfers](docs/screenshots/transfers-dark.png) |
+| ![Wallet Dashboard Dark](docs/screenshots/wallet-dashboard-dark.png) | ![Wallet Dashboard Light](docs/screenshots/wallet-dashboard-light.png) |
 
-| Merchant Onboarding (Dark) | KYC & Tier Limits (Light) |
+| Idempotent Send / Top-Up (Dark) | Idempotent Send / Top-Up (Light) |
 | :---: | :---: |
-| ![Merchant Console](docs/screenshots/merchant-console-dark.png) | ![KYC Light](docs/screenshots/kyc-light.png) |
+| ![Transfers Dark](docs/screenshots/transfers-dark.png) | ![Transfers Light](docs/screenshots/transfers-light.png) |
+
+| Merchant Console (Dark) | Merchant Console (Light) |
+| :---: | :---: |
+| ![Merchant Console Dark](docs/screenshots/merchant-console-dark.png) | ![Merchant Console Light](docs/screenshots/merchant-console-light.png) |
+
+| Admin & Auditor Ops (Dark) | Admin & Auditor Ops (Light) |
+| :---: | :---: |
+| ![Admin Ops Dark](docs/screenshots/admin-ops-dark.png) | ![Admin Ops Light](docs/screenshots/admin-ops-light.png) |
+
+| KYC & Tier Limits (Light) |
+| :---: |
+| ![KYC Light](docs/screenshots/kyc-light.png) |
 
 ---
 
@@ -141,7 +153,7 @@ docker compose down
 
 ## Resume Bullets (Verified Implemented Features Only)
 
-- Architected **PayFlow Enterprise**, a 6-service Java 21 / Spring Boot 3.4 / PostgreSQL 16 FinTech backend (API Gateway, Identity/KYC, Wallet/Ledger, Payment, Merchant, Notification scaffold) with Flyway database-per-service migrations, non-root multi-stage Docker images, and GitHub Actions CI.
+- Architected **PayFlow Enterprise**, a 7-container full-stack FinTech platform (6 Java 21 / Spring Boot 3.4 backend services — API Gateway, Identity/KYC, Wallet/Ledger, Payment, Merchant, Notification scaffold — plus an Angular 19 SPA served by non-root Nginx) with Flyway database-per-service migrations, PostgreSQL 16, and GitHub Actions CI.
 - Engineered an **immutable double-entry ledger** (`NUMERIC(19, 4)` / `BigDecimal`, append-only repositories, microsecond intra-journal ordering) using deterministic ascending UUID `SELECT ... FOR UPDATE` row locking to prevent double-spends and AB/BA deadlocks, verified by multi-threaded Testcontainers concurrency tests.
 - Implemented **PostgreSQL-backed API idempotency** (canonical SHA-256 request hashing, replay/reuse/expired conflict guards) across deposits, P2P fee-split transfers, merchant checkout, full/partial refunds via compensating journals, and settlement payouts with reversal-pending race protection.
 - Built a **Transactional Outbox** (`Propagation.MANDATORY`, `FOR UPDATE SKIP LOCKED`, processing lease timeout) relaying payment events across services and dispatching **HMAC-SHA256 signed webhooks** with exponential backoff retries, dead-lettering (`FAILED_PERMANENT`), delivery audit logs, and SSRF guards blocking private/loopback/link-local hosts in production.
@@ -154,4 +166,4 @@ docker compose down
 - `main` — Production releases only
 - `develop` — Integration branch (PR-only)
 - `feature/issue-XX-short-name` — Feature branches
-- `.github/workflows/ci.yml` runs Maven `verify` (JDK 21 + Testcontainers PostgreSQL 16) and matrix Docker builds verifying non-root runtime UID `!= 0` for all 6 service Dockerfiles.
+- `.github/workflows/ci.yml` runs Maven `verify` (JDK 21 + Testcontainers PostgreSQL 16), `Frontend Build & Test (Angular)`, `Frontend Docker Build & Non-Root Check`, and matrix Docker builds verifying non-root runtime UID `!= 0` for all 6 backend service Dockerfiles.
