@@ -3,6 +3,7 @@ package com.payflow.payment.repository;
 import com.payflow.payment.domain.Payment;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -57,4 +58,39 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID>, JpaSpec
             UUID destinationAccountId,
             Pageable pageable
     );
+
+    @Query("""
+            SELECT COALESCE(SUM(p.amount), 0)
+            FROM Payment p
+            WHERE p.initiatedBy = :userId
+              AND p.paymentType = com.payflow.payment.domain.PaymentType.P2P_TRANSFER
+              AND p.currency = :currency
+              AND p.createdAt >= :since
+              AND p.status IN (
+                  com.payflow.payment.domain.PaymentStatus.INITIATED,
+                  com.payflow.payment.domain.PaymentStatus.PENDING,
+                  com.payflow.payment.domain.PaymentStatus.PROCESSING,
+                  com.payflow.payment.domain.PaymentStatus.SUCCEEDED
+              )
+            """)
+    BigDecimal sumOutgoingTransferAmountSince(
+            @Param("userId") UUID userId,
+            @Param("currency") String currency,
+            @Param("since") Instant since
+    );
+
+    @Query("""
+            SELECT COUNT(p)
+            FROM Payment p
+            WHERE p.initiatedBy = :userId
+              AND p.paymentType = com.payflow.payment.domain.PaymentType.P2P_TRANSFER
+              AND p.createdAt >= :since
+              AND p.status IN (
+                  com.payflow.payment.domain.PaymentStatus.INITIATED,
+                  com.payflow.payment.domain.PaymentStatus.PENDING,
+                  com.payflow.payment.domain.PaymentStatus.PROCESSING,
+                  com.payflow.payment.domain.PaymentStatus.SUCCEEDED
+              )
+            """)
+    long countOutgoingTransfersSince(@Param("userId") UUID userId, @Param("since") Instant since);
 }

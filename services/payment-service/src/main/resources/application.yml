@@ -47,6 +47,11 @@ payflow:
   fees:
     p2p-percent: ${FEE_P2P_PERCENT:0.00}
     p2p-flat-fee: ${FEE_P2P_FLAT_FEE:0.00}
+  risk:
+    daily-window: ${RISK_DAILY_WINDOW:PT24H}
+    burst-max-transfers: ${RISK_BURST_MAX_TRANSFERS:5}
+    burst-window: ${RISK_BURST_WINDOW:PT60S}
+    block-on-burst: ${RISK_BLOCK_ON_BURST:false}
   outbox:
     batch-size: ${OUTBOX_BATCH_SIZE:50}
     max-attempts: ${OUTBOX_MAX_ATTEMPTS:5}
