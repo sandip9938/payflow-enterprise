@@ -22,6 +22,10 @@ logging:
     org.flywaydb: INFO
 
 payflow:
+  security:
+    jwt:
+      # Local development default only (Base64-encoded >= 256-bit key); override via JWT_SECRET outside local dev.
+      secret: ${JWT_SECRET:cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
   internal:
     # Local development default only; override via INTERNAL_SERVICE_TOKEN outside local dev.
     service-token: ${INTERNAL_SERVICE_TOKEN:payflow-dev-only-internal-service-token}

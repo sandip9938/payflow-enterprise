@@ -60,6 +60,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/${LEDGER_DB:-payflow_ledger}
       DB_USERNAME: ${POSTGRES_USER:-payflow}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
+      # Local development default only; override via JWT_SECRET outside local dev.
+      JWT_SECRET: ${JWT_SECRET:-cGF5Zmxvdy1kZXYtb25seS1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtbWUtMjAyNg==}
       # Local development default only; override via INTERNAL_SERVICE_TOKEN outside local dev.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-payflow-dev-only-internal-service-token}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
