@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { AuthService } from '../../core/auth/auth.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { AccountSummary } from '../wallet/models/wallet.models';
 import { WalletService } from '../wallet/services/wallet.service';
 import { ApiKeysComponent } from './api-keys.component';
@@ -30,11 +31,15 @@ const MERCHANT_TABS: readonly { id: MerchantTab; label: string }[] = [
     ApiKeysComponent,
     WebhooksComponent,
     SettlementsComponent,
+    SkeletonComponent,
   ],
   template: `
     <div class="mrc-wrap">
       @if (loading()) {
-        <section class="glass-card loading-card muted mono">Loading merchant workspace…</section>
+        <section class="glass-card loading-card">
+          <pf-skeleton variant="card" label="Loading merchant workspace" />
+          <pf-skeleton variant="table" [rows]="3" label="Loading merchant data" />
+        </section>
       } @else if (loadError()) {
         <section class="glass-card error-card" role="alert">
           <span class="pill pill-error mono">SERVICE UNAVAILABLE</span>

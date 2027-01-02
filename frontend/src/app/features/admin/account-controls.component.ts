@@ -1,13 +1,14 @@
 import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { AccountStatus, AccountSummary, PagedResponse } from '../wallet/models/wallet.models';
 import { AdminService } from './services/admin.service';
 
 @Component({
   selector: 'pf-account-controls',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -60,7 +61,9 @@ import { AdminService } from './services/admin.service';
         </button>
       </form>
 
-      @if (accounts().length > 0) {
+      @if (loading() && accounts().length === 0) {
+        <pf-skeleton variant="table" [rows]="4" label="Loading accounts" />
+      } @else if (accounts().length > 0) {
         <div class="table-wrap">
           <table>
             <thead>
@@ -112,7 +115,7 @@ import { AdminService } from './services/admin.service';
             </div>
           </div>
         }
-      } @else if (!loading()) {
+      } @else {
         <p class="muted empty">No accounts match the current search filter.</p>
       }
 

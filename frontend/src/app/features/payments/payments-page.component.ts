@@ -10,6 +10,7 @@ import {
   PaymentType,
 } from '../wallet/models/wallet.models';
 import { WalletService } from '../wallet/services/wallet.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { LedgerStatementComponent } from './ledger-statement.component';
 import { PaymentDetailModalComponent } from './payment-detail-modal.component';
 import { paymentStatusBadgeClass } from './payments.utils';
@@ -19,7 +20,7 @@ type PaymentsTab = 'payments' | 'ledger';
 @Component({
   selector: 'pf-payments-page',
   standalone: true,
-  imports: [FormsModule, LedgerStatementComponent, PaymentDetailModalComponent],
+  imports: [FormsModule, LedgerStatementComponent, PaymentDetailModalComponent, SkeletonComponent],
   template: `
     <div class="page-wrap">
       <section class="glass-card header-bar">
@@ -97,7 +98,9 @@ type PaymentsTab = 'payments' | 'ledger';
             </button>
           </form>
 
-          @if (filteredPayments().length === 0 && !loading()) {
+          @if (loading() && filteredPayments().length === 0) {
+            <pf-skeleton variant="table" [rows]="5" label="Loading payments history" />
+          } @else if (filteredPayments().length === 0) {
             <p class="muted empty">No payments match the current filter.</p>
           } @else {
             <div class="table-wrap">

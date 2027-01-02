@@ -2,6 +2,7 @@ import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, injec
 import { paymentStatusBadgeClass } from '../payments/payments.utils';
 import { PagedResponse, PaymentStatus, PaymentSummary } from '../wallet/models/wallet.models';
 import { WalletService } from '../wallet/services/wallet.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { RefundResponse } from './models/merchant.models';
 import { RefundModalComponent } from './refund-modal.component';
 import { computeFeeDisplayFromBps, computeNetAmountFormatted } from './services/merchant-fee.util';
@@ -16,7 +17,7 @@ const RESERVED_OR_SUCCEEDED_REFUND_STATUSES = new Set<PaymentStatus>([
 @Component({
   selector: 'pf-merchant-payments',
   standalone: true,
-  imports: [RefundModalComponent],
+  imports: [RefundModalComponent, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -32,7 +33,9 @@ const RESERVED_OR_SUCCEEDED_REFUND_STATUSES = new Set<PaymentStatus>([
         </button>
       </div>
 
-      @if (payments().length === 0 && !loading()) {
+      @if (loading() && payments().length === 0) {
+        <pf-skeleton variant="table" [rows]="4" label="Loading merchant payments" />
+      } @else if (payments().length === 0) {
         <p class="muted empty">No S2S merchant checkout payments found yet.</p>
       } @else {
         <div class="table-wrap">

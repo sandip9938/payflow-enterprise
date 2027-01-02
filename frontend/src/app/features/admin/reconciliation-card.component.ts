@@ -1,11 +1,13 @@
 import { Component, inject, signal } from '@angular/core';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { ReconciliationReport } from './models/admin.models';
 import { AdminService } from './services/admin.service';
 
 @Component({
   selector: 'pf-reconciliation-card',
   standalone: true,
+  imports: [SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -21,7 +23,11 @@ import { AdminService } from './services/admin.service';
         </button>
       </div>
 
-      @if (report(); as r) {
+      @if (running() && !report()) {
+        <pf-skeleton variant="card" label="Running reconciliation" />
+        <pf-skeleton variant="table" [rows]="3" label="Calculating currency totals" />
+      } @else {
+        @if (report(); as r) {
         <div class="summary-bar">
           <span
             class="pill mono status-badge"
@@ -121,8 +127,9 @@ import { AdminService } from './services/admin.service';
         } @else {
           <p class="ok-note mono">Zero imbalances or cached account balance drift detected.</p>
         }
-      } @else {
-        <p class="muted empty">Click <strong>Run Reconciliation</strong> to execute an on-demand ledger audit.</p>
+        } @else {
+          <p class="muted empty">Click <strong>Run Reconciliation</strong> to execute an on-demand ledger audit.</p>
+        }
       }
     </section>
   `,

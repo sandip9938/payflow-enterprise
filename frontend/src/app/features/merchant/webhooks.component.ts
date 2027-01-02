@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, FormsModule, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { PagedResponse } from '../wallet/models/wallet.models';
 import { DeliveryLogStatus, WebhookDeliveryResponse, WebhookSummaryResponse } from './models/merchant.models';
 import { OneTimeSecretModalComponent } from './one-time-secret-modal.component';
@@ -31,7 +32,7 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
 @Component({
   selector: 'pf-webhooks',
   standalone: true,
-  imports: [FormsModule, ReactiveFormsModule, OneTimeSecretModalComponent],
+  imports: [FormsModule, ReactiveFormsModule, OneTimeSecretModalComponent, SkeletonComponent],
   template: `
     <div class="wh-stack">
       <section class="glass-card card">
@@ -85,7 +86,9 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
           </div>
         </form>
 
-        @if (endpoints().length === 0 && !loading()) {
+        @if (loading() && endpoints().length === 0) {
+          <pf-skeleton variant="table" [rows]="4" label="Loading webhook endpoints" />
+        } @else if (endpoints().length === 0) {
           <p class="muted empty">No webhook endpoints registered yet.</p>
         } @else {
           <div class="table-wrap">
@@ -175,7 +178,9 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
           </div>
         </div>
 
-        @if (deliveries().length === 0 && !deliveriesLoading()) {
+        @if (deliveriesLoading() && deliveries().length === 0) {
+          <pf-skeleton variant="table" [rows]="4" label="Loading webhook delivery logs" />
+        } @else if (deliveries().length === 0) {
           <p class="muted empty">No webhook delivery attempts recorded yet. Trigger a payment or click <strong>Send Test Ping</strong>.</p>
         } @else {
           <div class="table-wrap">
