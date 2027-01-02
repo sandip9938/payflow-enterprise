@@ -150,6 +150,14 @@ class PaymentControllerWebMvcTest {
                 .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
 
         mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_ADMIN)))
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(transferBody))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        mockMvc.perform(post("/api/v1/transfers")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
                         .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-key-1234")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -162,6 +170,20 @@ class PaymentControllerWebMvcTest {
 
         mockMvc.perform(get("/api/v1/payments"))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + mintToken(UUID.randomUUID(), Set.of(RoleName.ROLE_USER)))
+                        .param("size", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(paymentQueryService);
 
         mockMvc.perform(get("/api/v1/payments/" + UUID.randomUUID()))
                 .andExpect(status().isUnauthorized());

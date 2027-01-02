@@ -14,6 +14,7 @@ import com.payflow.payment.service.PaymentQueryService;
 import com.payflow.payment.service.PaymentService;
 import com.payflow.payment.service.TransferService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
@@ -69,7 +70,7 @@ public class PaymentController {
      * Initiates an idempotent wallet-to-wallet P2P transfer with configurable fee routing.
      */
     @PostMapping("/api/v1/transfers")
-    @PreAuthorize("hasAnyRole('USER', 'MERCHANT', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('USER', 'MERCHANT')")
     public ResponseEntity<String> transfer(
             @RequestHeader(value = IdempotencyService.IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody TransferRequest request
@@ -91,8 +92,8 @@ public class PaymentController {
             @RequestParam(required = false) PaymentType paymentType,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be 0 or greater") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size must be at least 1") int size
     ) {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         Set<RoleName> currentRoles = SecurityUtils.getCurrentUserRoles();

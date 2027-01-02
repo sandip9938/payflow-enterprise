@@ -132,7 +132,7 @@ public class TransferService {
             }
 
             AccountSnapshot source = walletLedgerClient.getAccount(request.sourceAccountId());
-            if (!callerRoles.contains(RoleName.ROLE_ADMIN) && !callerUserId.equals(source.ownerUserId())) {
+            if (!callerUserId.equals(source.ownerUserId())) {
                 throw new ForbiddenOperationException(
                         "ACCOUNT_ACCESS_DENIED",
                         "You do not have permission to transfer from this account."

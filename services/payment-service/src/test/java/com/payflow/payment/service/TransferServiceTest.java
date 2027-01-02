@@ -190,11 +190,17 @@ class TransferServiceTest {
                 .extracting("errorCode")
                 .isEqualTo("SELF_TRANSFER_NOT_ALLOWED");
 
-        // Cross-user source -> 403
+        // Cross-user source -> 403 (even if caller carries ROLE_ADMIN)
         when(walletLedgerClient.getAccount(srcId))
                 .thenReturn(account(srcId, bobId, "PERSONAL", "INR", "ACTIVE", "500.0000"));
         assertThatThrownBy(() -> service.transfer(
                 aliceId, Set.of(RoleName.ROLE_USER), "trf-err-1",
+                new TransferRequest(srcId, dstId, new BigDecimal("10.00"), "INR", null)))
+                .isInstanceOf(ForbiddenOperationException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_ACCESS_DENIED");
+        assertThatThrownBy(() -> service.transfer(
+                aliceId, Set.of(RoleName.ROLE_ADMIN), "trf-err-1",
                 new TransferRequest(srcId, dstId, new BigDecimal("10.00"), "INR", null)))
                 .isInstanceOf(ForbiddenOperationException.class)
                 .extracting("errorCode")

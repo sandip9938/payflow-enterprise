@@ -26,6 +26,7 @@ import com.payflow.support.AbstractIntegrationTest;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -334,6 +335,97 @@ class TransferAndPaymentHistoryIntegrationTest extends AbstractIntegrationTest {
                         .param("to", "2027-01-01T00:00:00Z"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_DATE_RANGE"));
+
+        // size > 100 is capped at 100
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .param("size", "250"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.totalElements").value(3));
+
+        // Invalid pagination params return 400 VALIDATION_FAILED (matching LedgerController)
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .param("size", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        // Valid inclusive from/to timestamp filtering
+        Instant t1 = Instant.parse("2027-01-01T10:00:00Z");
+        Instant t2 = Instant.parse("2027-01-02T10:00:00Z");
+        Instant t3 = Instant.parse("2027-01-03T10:00:00Z");
+        jdbcTemplate.update("UPDATE payments SET created_at = ? WHERE id = ?", Timestamp.from(t1), aliceDeposit.getId());
+        jdbcTemplate.update("UPDATE payments SET created_at = ? WHERE id = ?", Timestamp.from(t2), transfer1.getId());
+        jdbcTemplate.update("UPDATE payments SET created_at = ? WHERE id = ?", Timestamp.from(t3), transfer2.getId());
+
+        mockMvc.perform(get("/api/v1/payments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .param("from", t2.toString())
+                        .param("to", t3.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(transfer2.getId().toString()))
+                .andExpect(jsonPath("$.content[1].id").value(transfer1.getId().toString()));
+    }
+
+    @Test
+    void replayingFailedTransferReturnsCachedProblemJsonAndAdminIsForbidden() throws Exception {
+        UUID aliceId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID aliceWallet = UUID.randomUUID();
+        UUID bobWallet = UUID.randomUUID();
+        String aliceToken = mintToken(aliceId, Set.of(RoleName.ROLE_USER));
+        String adminToken = mintToken(adminId, Set.of(RoleName.ROLE_ADMIN));
+        String body = "{\"sourceAccountId\":\"" + aliceWallet + "\",\"destinationAccountId\":\""
+                + bobWallet + "\",\"amount\":50.00,\"currency\":\"INR\"}";
+
+        // ROLE_ADMIN is rejected with 403 FORBIDDEN_OPERATION
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-admin-deny-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        // First failed attempt (frozen sender) returns 422 problem+json
+        when(walletLedgerClient.getAccount(aliceWallet))
+                .thenReturn(account(aliceWallet, aliceId, "PERSONAL", "INR", "FROZEN", "500.0000"));
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-replay-fail-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
+
+        // Retry with same Idempotency-Key replays cached 422 RFC 7807 payload without hitting downstream again
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .header(IdempotencyService.IDEMPOTENCY_KEY_HEADER, "trf-replay-fail-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://api.payflow.dev/errors/account-not-active"))
+                .andExpect(jsonPath("$.title").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").isNotEmpty())
+                .andExpect(jsonPath("$.instance").value("/api/v1/transfers"))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"))
+                .andExpect(jsonPath("$.correlationId").isNotEmpty())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
+
+        verify(walletLedgerClient, times(1)).getAccount(aliceWallet);
     }
 
     private Payment saveSucceededPayment(
