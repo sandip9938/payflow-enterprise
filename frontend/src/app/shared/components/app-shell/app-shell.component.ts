@@ -2,8 +2,8 @@ import { Component, HostListener, computed, inject, signal } from '@angular/core
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { AuthService } from '../../../core/auth/auth.service';
-import { API_CONFIG } from '../../../core/config/api.config';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
+import { OpenApiModalComponent } from '../openapi-modal.component';
 import { QuickJumpComponent } from '../quick-jump/quick-jump.component';
 import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
 import { ToastContainerComponent } from '../toast-container/toast-container.component';
@@ -25,6 +25,7 @@ interface NavLinkItem {
     ErrorBannerComponent,
     ToastContainerComponent,
     QuickJumpComponent,
+    OpenApiModalComponent,
   ],
   template: `
     <div class="shell">
@@ -58,14 +59,13 @@ interface NavLinkItem {
             <kbd class="mono">⌘K</kbd>
           </button>
 
-          <a
-            [href]="swaggerUrl"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
             class="btn btn-ghost docs-link"
+            (click)="openApiModalOpen.set(true)"
           >
-            OpenAPI ↗
-          </a>
+            OpenAPI
+          </button>
 
           <pf-theme-toggle />
 
@@ -113,6 +113,7 @@ interface NavLinkItem {
     </div>
 
     <pf-quick-jump [open]="paletteOpen()" (close)="paletteOpen.set(false)" />
+    <pf-openapi-modal [open]="openApiModalOpen()" (close)="openApiModalOpen.set(false)" />
     <pf-toast-container />
   `,
   styles: `
@@ -281,8 +282,8 @@ export class AppShellComponent {
   private readonly router = inject(Router);
 
   readonly paletteOpen = signal(false);
+  readonly openApiModalOpen = signal(false);
   readonly currentUrl = signal(this.router.url);
-  readonly swaggerUrl = API_CONFIG.openApiDocs[2].url;
 
   readonly isAppMode = computed(
     () => this.currentUrl().startsWith('/app') || this.currentUrl().startsWith('/auth') || this.currentUrl().startsWith('/forbidden')
