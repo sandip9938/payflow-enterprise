@@ -121,7 +121,10 @@ describe('ApiKeysComponent', () => {
 
     comp.form.controls.label.setValue('Expiring Key');
     comp.form.controls.expiresAt.setValue('2020-01-01T00:00');
+    comp.form.controls.expiresAt.markAsDirty();
+    fixture.detectChanges();
     expect(comp.form.controls.expiresAt.invalid).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Expiry must be in the future.');
 
     comp.form.controls.expiresAt.setValue('2030-01-01T12:00');
     expect(comp.form.valid).toBe(true);

@@ -55,7 +55,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
             SELECT a FROM Account a
             WHERE (:status IS NULL OR a.status = :status)
               AND (:accountType IS NULL OR a.accountType = :accountType)
-              AND (:searchPattern IS NULL OR LOWER(a.accountNumber) LIKE :searchPattern)
+              AND (:searchPattern IS NULL OR LOWER(a.accountNumber) LIKE :searchPattern ESCAPE '\\')
               AND (:queryUuid IS NULL OR a.id = :queryUuid OR a.ownerUserId = :queryUuid)
             ORDER BY a.createdAt DESC, a.id DESC
             """)

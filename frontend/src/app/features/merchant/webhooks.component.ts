@@ -147,6 +147,18 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
           <div class="filter-bar">
             <select
               class="status-select mono"
+              name="webhookId"
+              [(ngModel)]="webhookIdFilter"
+              (ngModelChange)="loadDeliveries(0)"
+              aria-label="Filter webhook endpoint"
+            >
+              <option value="">All Endpoints</option>
+              @for (ep of endpoints(); track ep.id) {
+                <option [value]="ep.id">{{ ep.url }}</option>
+              }
+            </select>
+            <select
+              class="status-select mono"
               name="deliveryStatus"
               [(ngModel)]="deliveryStatusFilter"
               (ngModelChange)="loadDeliveries(0)"
@@ -174,6 +186,7 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
                   <th>Status</th>
                   <th class="num">HTTP</th>
                   <th class="num">Attempt</th>
+                  <th>Next Retry / Detail</th>
                   <th>Signature</th>
                   <th>Delivered At</th>
                 </tr>
@@ -194,6 +207,18 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
                     </td>
                     <td class="num">{{ d.httpStatus ?? '—' }}</td>
                     <td class="num">#{{ d.attemptNumber }}</td>
+                    <td class="small detail-cell">
+                      @if (d.deliveryStatus === 'RETRY' && d.nextAttemptAt) {
+                        <div>Next retry: {{ d.nextAttemptAt }}</div>
+                        @if (d.responseSnippet) {
+                          <div class="muted snippet" [title]="d.responseSnippet">{{ d.responseSnippet }}</div>
+                        }
+                      } @else if (d.deliveryStatus === 'FAILED_PERMANENT') {
+                        <span class="snippet" [title]="d.responseSnippet || 'Permanent failure'">{{ d.responseSnippet || 'Permanent failure' }}</span>
+                      } @else {
+                        <span class="muted snippet" [title]="d.responseSnippet || 'OK'">{{ d.responseSnippet || 'OK' }}</span>
+                      }
+                    </td>
                     <td class="break small">{{ d.maskedSignature }}</td>
                     <td class="nowrap">{{ d.deliveredAt }}</td>
                   </tr>
@@ -350,6 +375,16 @@ export function httpsUrlValidator(control: AbstractControl): ValidationErrors | 
     .small {
       font-size: 0.7rem;
     }
+    .detail-cell {
+      max-width: 240px;
+    }
+    .snippet {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 240px;
+    }
     .pager {
       display: flex;
       flex-wrap: wrap;
@@ -380,6 +415,7 @@ export class WebhooksComponent implements OnInit {
   readonly eventsError = signal<string | null>(null);
   readonly signingSecret = signal<string | null>(null);
 
+  webhookIdFilter = '';
   deliveryStatusFilter: DeliveryLogStatus | '' = '';
 
   readonly form = this.fb.nonNullable.group({
@@ -402,6 +438,7 @@ export class WebhooksComponent implements OnInit {
     this.deliveriesLoading.set(true);
     this.merchantService
       .listWebhookDeliveries({
+        webhookId: this.webhookIdFilter || undefined,
         status: this.deliveryStatusFilter || undefined,
         page,
         size: 20,

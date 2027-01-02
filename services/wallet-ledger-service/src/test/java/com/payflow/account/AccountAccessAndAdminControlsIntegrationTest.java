@@ -510,6 +510,16 @@ class AccountAccessAndAdminControlsIntegrationTest extends AbstractIntegrationTe
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].id").value(aliceInr.getId().toString()));
 
+        // SQL LIKE wildcards (% and _) must be treated literally, never matching unrelated accounts
+        mockMvc.perform(get("/api/v1/admin/accounts?query=%25")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get("/api/v1/admin/accounts?query=_")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
         // Search by exact owner UUID
         mockMvc.perform(get("/api/v1/admin/accounts?query=" + bobId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))

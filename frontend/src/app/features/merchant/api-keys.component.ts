@@ -45,7 +45,7 @@ export function futureIsoValidator(control: AbstractControl): ValidationErrors |
         <div class="field">
           <label for="ak-expires">Expires At (optional, UTC)</label>
           <input id="ak-expires" type="datetime-local" class="mono" formControlName="expiresAt" />
-          @if (form.controls.expiresAt.touched && form.controls.expiresAt.invalid) {
+          @if ((form.controls.expiresAt.touched || form.controls.expiresAt.dirty) && form.controls.expiresAt.invalid) {
             <span class="field-error">Expiry must be in the future.</span>
           }
         </div>

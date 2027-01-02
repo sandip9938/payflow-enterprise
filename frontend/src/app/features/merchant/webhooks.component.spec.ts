@@ -111,4 +111,63 @@ describe('WebhooksComponent', () => {
     comp.sendPing('wh-1');
     expect(pingWebhook).toHaveBeenCalledWith('wh-1');
   });
+
+  it('filters delivery logs by webhookId and displays RETRY nextAttemptAt and responseSnippet', () => {
+    const retryDelivery: WebhookDeliveryResponse = {
+      ...DELIVERY,
+      id: 'del-retry-1',
+      deliveryStatus: 'RETRY',
+      outboxStatus: 'PENDING',
+      httpStatus: 503,
+      attemptNumber: 2,
+      nextAttemptAt: '2027-01-02T12:10:00Z',
+      responseSnippet: 'upstream timeout',
+    };
+    const listWebhookDeliveries = vi.fn(() =>
+      of({ ...EMPTY_DELIVERIES, content: [retryDelivery] })
+    );
+
+    TestBed.configureTestingModule({
+      imports: [WebhooksComponent],
+      providers: [
+        {
+          provide: MerchantService,
+          useValue: {
+            listWebhooks: vi.fn(() =>
+              of([
+                {
+                  id: 'wh-1',
+                  url: 'https://merchant.example/webhook',
+                  events: ['PAYMENT_SUCCEEDED'],
+                  status: 'ACTIVE',
+                  createdAt: '2027-01-02T12:00:00Z',
+                },
+              ])
+            ),
+            registerWebhook: vi.fn(),
+            listWebhookDeliveries,
+            pingWebhook: vi.fn(),
+          },
+        },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(WebhooksComponent);
+    const comp = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Next retry: 2027-01-02T12:10:00Z');
+    expect(fixture.nativeElement.textContent).toContain('upstream timeout');
+
+    comp.webhookIdFilter = 'wh-1';
+    comp.loadDeliveries(0);
+
+    expect(listWebhookDeliveries).toHaveBeenLastCalledWith({
+      webhookId: 'wh-1',
+      status: undefined,
+      page: 0,
+      size: 20,
+    });
+  });
 });

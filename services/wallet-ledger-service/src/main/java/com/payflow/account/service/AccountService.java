@@ -188,7 +188,11 @@ public class AccountService {
             try {
                 queryUuid = UUID.fromString(trimmed);
             } catch (IllegalArgumentException ignored) {
-                searchPattern = "%" + trimmed.toLowerCase(Locale.ROOT) + "%";
+                String escaped = trimmed.toLowerCase(Locale.ROOT)
+                        .replace("\\", "\\\\")
+                        .replace("%", "\\%")
+                        .replace("_", "\\_");
+                searchPattern = "%" + escaped + "%";
             }
         }
         Page<Account> result = accountRepository.searchAccounts(
