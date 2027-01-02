@@ -37,15 +37,23 @@ export const APP_ROUTES: Routes = [
       import('./features/auth/profile.component').then((m) => m.ProfileComponent),
   },
   {
+    path: 'app/payments',
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT', 'ROLE_ADMIN', 'ROLE_AUDITOR'])],
+    loadComponent: () =>
+      import('./features/payments/payments-page.component').then((m) => m.PaymentsPageComponent),
+  },
+  {
     path: 'app/wallets',
     canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT', 'ROLE_ADMIN', 'ROLE_AUDITOR'])],
-    data: {
-      badge: 'WALLET & LEDGER',
-      title: 'Wallets & Double-Entry Statements',
-      description: 'Inspect personal and merchant wallet balances alongside paginated immutable ledger entries.',
-    },
+    data: { defaultTab: 'ledger' },
     loadComponent: () =>
-      import('./features/workspace/placeholder-view.component').then((m) => m.PlaceholderViewComponent),
+      import('./features/payments/payments-page.component').then((m) => m.PaymentsPageComponent),
+  },
+  {
+    path: 'app/kyc',
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT'])],
+    loadComponent: () =>
+      import('./features/kyc/kyc-page.component').then((m) => m.KycPageComponent),
   },
   {
     path: 'app/transfers',

@@ -299,7 +299,8 @@ export class AppShellComponent {
     return [
       { label: 'Dashboard', route: '/app/dashboard', badge: 'HOME' },
       { label: 'Send & Top-Up', route: '/app/transfers', badge: 'USER' },
-      { label: 'Wallets & Ledger', route: '/app/wallets', badge: 'USER' },
+      { label: 'Payments & Ledger', route: '/app/payments', badge: 'USER' },
+      { label: 'KYC & Limits', route: '/app/kyc', badge: 'KYC' },
       { label: 'Profile (/me)', route: '/app/me' },
       { label: 'Merchant Console', route: '/app/merchant', badge: 'MRC' },
       { label: 'Admin Ops', route: '/app/admin', badge: 'OPS' },
