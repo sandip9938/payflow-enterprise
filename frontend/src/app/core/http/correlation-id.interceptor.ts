@@ -22,10 +22,11 @@ export const correlationIdInterceptor: HttpInterceptorFn = (req, next) => {
     catchError((error: unknown) => {
       if (error instanceof HttpErrorResponse) {
         const problem = parseProblemDetail(error, correlationId);
-        // Avoid flashing a global banner for silent background /kyc/me checks or /actuator/health probes
+        // Avoid flashing a global banner for silent background checks
         const isSilentKycCheck = req.url.includes('/api/v1/kyc/me') && error.status === 404;
+        const isSilentMerchantCheck = req.url.includes('/api/v1/merchants/me') && error.status === 404;
         const isSilentHealthProbe = req.url.includes('/actuator/health');
-        if (!isSilentKycCheck && !isSilentHealthProbe) {
+        if (!isSilentKycCheck && !isSilentMerchantCheck && !isSilentHealthProbe) {
           errorState.setError(problem);
         }
       }
