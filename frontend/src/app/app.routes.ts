@@ -23,6 +23,14 @@ export const APP_ROUTES: Routes = [
       import('./features/errors/forbidden.component').then((m) => m.ForbiddenComponent),
   },
   {
+    path: 'app/dashboard',
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT', 'ROLE_ADMIN', 'ROLE_AUDITOR'])],
+    loadComponent: () =>
+      import('./features/wallet/dashboard/wallet-dashboard.component').then(
+        (m) => m.WalletDashboardComponent
+      ),
+  },
+  {
     path: 'app/me',
     canActivate: [authGuard],
     loadComponent: () =>
@@ -41,14 +49,9 @@ export const APP_ROUTES: Routes = [
   },
   {
     path: 'app/transfers',
-    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT'])],
-    data: {
-      badge: 'PAYMENTS',
-      title: 'Deposits & P2P Transfers',
-      description: 'Submit idempotent wallet deposits, fee-split P2P transfers, and inspect payment history.',
-    },
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT', 'ROLE_ADMIN'])],
     loadComponent: () =>
-      import('./features/workspace/placeholder-view.component').then((m) => m.PlaceholderViewComponent),
+      import('./features/wallet/transfers/transfers.component').then((m) => m.TransfersComponent),
   },
   {
     path: 'app/merchant',
