@@ -39,5 +39,8 @@ management:
       enabled: false
 
 payflow:
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER:payflow-enterprise}
   account:
     default-currency: ${DEFAULT_CURRENCY:INR}

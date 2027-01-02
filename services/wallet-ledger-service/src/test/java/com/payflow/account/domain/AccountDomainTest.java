@@ -3,6 +3,8 @@ package com.payflow.account.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.payflow.common.exception.BusinessRuleException;
+import com.payflow.common.exception.InvalidStateTransitionException;
 import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -110,5 +112,66 @@ class AccountDomainTest {
         assertThat(AccountType.SYSTEM_SETTLEMENT.isSystemAccount()).isTrue();
         assertThat(AccountType.PERSONAL.isSystemAccount()).isFalse();
         assertThat(AccountType.MERCHANT.isSystemAccount()).isFalse();
+    }
+
+    @Test
+    void updateStatusEnforcesLifecycleTransitionsAndRejectsClosedOrSameState() {
+        Account wallet = Account.createPersonal("PFW-P-STATUS0000000001", UUID.randomUUID(), "INR");
+        assertThat(wallet.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+
+        assertThatThrownBy(() -> wallet.updateStatus(AccountStatus.ACTIVE))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessageContaining("ACTIVE");
+
+        wallet.updateStatus(AccountStatus.FROZEN);
+        assertThat(wallet.getStatus()).isEqualTo(AccountStatus.FROZEN);
+
+        assertThatThrownBy(() -> wallet.updateStatus(AccountStatus.FROZEN))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessageContaining("FROZEN");
+
+        wallet.updateStatus(AccountStatus.ACTIVE);
+        assertThat(wallet.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+
+        wallet.updateStatus(AccountStatus.CLOSED);
+        assertThat(wallet.getStatus()).isEqualTo(AccountStatus.CLOSED);
+
+        assertThatThrownBy(() -> wallet.updateStatus(AccountStatus.ACTIVE))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessageContaining("CLOSED");
+        assertThatThrownBy(() -> wallet.updateStatus(AccountStatus.FROZEN))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessageContaining("CLOSED");
+        assertThatThrownBy(() -> wallet.updateStatus(AccountStatus.CLOSED))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessageContaining("CLOSED");
+    }
+
+    @Test
+    void rejectsClosingNonSystemAccountWithPositiveBalanceWhileAllowingFreeze() {
+        Account funded = new Account(
+                "PFW-P-FUNDED0000000001",
+                UUID.randomUUID(),
+                null,
+                AccountType.PERSONAL,
+                "INR",
+                new BigDecimal("10.0000"),
+                AccountStatus.ACTIVE
+        );
+
+        assertThatThrownBy(() -> funded.updateStatus(AccountStatus.CLOSED))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_NON_ZERO_BALANCE");
+        assertThat(funded.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+
+        funded.updateStatus(AccountStatus.FROZEN);
+        assertThat(funded.getStatus()).isEqualTo(AccountStatus.FROZEN);
+
+        assertThatThrownBy(() -> funded.updateStatus(AccountStatus.CLOSED))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_NON_ZERO_BALANCE");
+        assertThat(funded.getStatus()).isEqualTo(AccountStatus.FROZEN);
     }
 }

@@ -10,13 +10,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.payflow.account.config.InternalWebMvcConfig;
+import com.payflow.account.config.SecurityConfig;
 import com.payflow.account.domain.Account;
+import com.payflow.account.security.JwtTokenVerifier;
+import com.payflow.account.security.ProblemDetailAccessDeniedHandler;
+import com.payflow.account.security.ProblemDetailAuthenticationEntryPoint;
 import com.payflow.account.service.AccountProvisioningResult;
 import com.payflow.account.service.AccountService;
 import com.payflow.account.service.InternalSecurityProperties;
 import com.payflow.account.service.InternalServiceTokenVerifier;
 import com.payflow.common.exception.GlobalExceptionHandler;
 import com.payflow.common.web.CorrelationIdFilter;
+import java.time.Clock;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +30,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,9 +39,17 @@ import org.springframework.test.web.servlet.MockMvc;
 @ContextConfiguration(classes = {
         InternalAccountController.class,
         InternalWebMvcConfig.class,
+        SecurityConfig.class,
+        JwtTokenVerifier.class,
+        ProblemDetailAuthenticationEntryPoint.class,
+        ProblemDetailAccessDeniedHandler.class,
         GlobalExceptionHandler.class,
         CorrelationIdFilter.class,
         InternalAccountControllerWebMvcTest.TestSecurityConfig.class
+})
+@TestPropertySource(properties = {
+        "payflow.security.jwt.secret=cGF5Zmxvdy10ZXN0LW9ubHktand0LXNlY3JldC1rZXktbm90LWZvci1wcm9kIQ==",
+        "payflow.security.jwt.issuer=payflow-enterprise"
 })
 class InternalAccountControllerWebMvcTest {
 
@@ -52,6 +66,11 @@ class InternalAccountControllerWebMvcTest {
         @Bean
         InternalServiceTokenVerifier internalServiceTokenVerifier() {
             return new InternalServiceTokenVerifier(new InternalSecurityProperties(TEST_TOKEN));
+        }
+
+        @Bean
+        Clock clock() {
+            return Clock.systemUTC();
         }
     }
 

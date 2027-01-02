@@ -33,5 +33,9 @@ logging:
     com.payflow: INFO
 
 payflow:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+      issuer: ${JWT_ISSUER:payflow-enterprise}
   internal:
     service-token: ${INTERNAL_SERVICE_TOKEN}

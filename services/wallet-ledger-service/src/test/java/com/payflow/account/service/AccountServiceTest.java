@@ -11,11 +11,16 @@ import com.payflow.account.domain.Account;
 import com.payflow.account.domain.AccountStatus;
 import com.payflow.account.domain.AccountType;
 import com.payflow.account.repository.AccountRepository;
+import com.payflow.account.security.RoleName;
+import com.payflow.common.exception.BusinessRuleException;
+import com.payflow.common.exception.ForbiddenOperationException;
+import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.exception.ResourceNotFoundException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -214,6 +219,74 @@ class AccountServiceTest {
 
         assertThatThrownBy(() -> accountService.getSystemAccount(AccountType.PERSONAL, "INR"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void listAccountsForUserDelegatesToRepository() {
+        UUID userId = UUID.randomUUID();
+        Account wallet = Account.createPersonal(generator.forPersonalWallet(userId, "INR"), userId, "INR");
+        when(accountRepository.findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(userId)).thenReturn(List.of(wallet));
+
+        assertThat(accountService.listAccountsForUser(userId)).containsExactly(wallet);
+        verify(accountRepository).findAllByOwnerUserIdOrderByCreatedAtAscIdAsc(userId);
+    }
+
+    @Test
+    void getAccountForCallerEnforcesOwnershipWhileAllowingAdminAndAuditor() {
+        UUID accountId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID otherUserId = UUID.randomUUID();
+        Account ownerWallet = Account.createPersonal(generator.forPersonalWallet(ownerId, "INR"), ownerId, "INR");
+        when(accountRepository.findById(accountId)).thenReturn(Optional.of(ownerWallet));
+
+        assertThat(accountService.getAccountForCaller(accountId, ownerId, Set.of(RoleName.ROLE_USER)))
+                .isSameAs(ownerWallet);
+        assertThat(accountService.getAccountForCaller(accountId, otherUserId, Set.of(RoleName.ROLE_ADMIN)))
+                .isSameAs(ownerWallet);
+        assertThat(accountService.getAccountForCaller(accountId, otherUserId, Set.of(RoleName.ROLE_AUDITOR)))
+                .isSameAs(ownerWallet);
+
+        assertThatThrownBy(() -> accountService.getAccountForCaller(
+                accountId, otherUserId, Set.of(RoleName.ROLE_USER)))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        UUID missingId = UUID.randomUUID();
+        when(accountRepository.findById(missingId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> accountService.getAccountForCaller(
+                missingId, ownerId, Set.of(RoleName.ROLE_ADMIN)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void updateAccountStatusLocksUpdatesValidatesSystemAndStateTransitions() {
+        UUID accountId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        Account wallet = Account.createPersonal(generator.forPersonalWallet(ownerId, "INR"), ownerId, "INR");
+
+        when(accountRepository.findByIdForUpdate(accountId)).thenReturn(Optional.of(wallet));
+        when(accountRepository.saveAndFlush(wallet)).thenReturn(wallet);
+
+        Account frozen = accountService.updateAccountStatus(accountId, adminId, AccountStatus.FROZEN, "Suspicious");
+        assertThat(frozen.getStatus()).isEqualTo(AccountStatus.FROZEN);
+        verify(accountRepository).findByIdForUpdate(accountId);
+        verify(accountRepository).saveAndFlush(wallet);
+
+        assertThatThrownBy(() -> accountService.updateAccountStatus(accountId, adminId, AccountStatus.FROZEN, null))
+                .isInstanceOf(InvalidStateTransitionException.class);
+
+        UUID systemId = UUID.randomUUID();
+        Account system = new Account(
+                "SYS-CLEARING-INR", null, null, AccountType.SYSTEM_CLEARING, "INR",
+                BigDecimal.ZERO, AccountStatus.ACTIVE);
+        when(accountRepository.findByIdForUpdate(systemId)).thenReturn(Optional.of(system));
+        assertThatThrownBy(() -> accountService.updateAccountStatus(systemId, adminId, AccountStatus.FROZEN, null))
+                .isInstanceOf(BusinessRuleException.class);
+
+        UUID missingId = UUID.randomUUID();
+        when(accountRepository.findByIdForUpdate(missingId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> accountService.updateAccountStatus(missingId, adminId, AccountStatus.FROZEN, null))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 
     private static final class RecordingTransactionManager implements PlatformTransactionManager {
