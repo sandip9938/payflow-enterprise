@@ -81,6 +81,12 @@ class IdempotencyServiceIntegrationTest extends AbstractIntegrationTest {
                 .extracting("errorCode")
                 .isEqualTo("IDEMPOTENCY_KEY_REUSED");
 
+        // Same key + same payload on a different endpoint returns 409 IDEMPOTENCY_KEY_REUSED
+        assertThatThrownBy(() -> idempotencyService.acquire(actorA, key, "POST /api/v1/payments/deposits", hash1))
+                .isInstanceOf(ConflictException.class)
+                .extracting("errorCode")
+                .isEqualTo("IDEMPOTENCY_KEY_REUSED");
+
         // Same key for a different actor succeeds independently
         IdempotencyAcquireResult otherActor = idempotencyService.acquire(actorB, key, ENDPOINT, differentHash);
         assertThat(otherActor).isInstanceOf(IdempotencyAcquireResult.Acquired.class);
@@ -174,9 +180,17 @@ class IdempotencyServiceIntegrationTest extends AbstractIntegrationTest {
         assertThat(objectMapper.readTree(replay.responseBody()))
                 .isEqualTo(objectMapper.readTree("{\"errorCode\":\"INSUFFICIENT_FUNDS\"}"));
 
-        // Insert one expired record and verify purgeExpired removes only it
+        // Expired IN_PROGRESS record collides with 409 IDEMPOTENCY_KEY_EXPIRED before purge runs
+        UUID expiredActor = UUID.randomUUID();
+        String expiredKey = "expired-in-progress-1";
         idempotencyKeyRepository.saveAndFlush(new IdempotencyKey(
-                UUID.randomUUID(), "expired-purge-1", hash, ENDPOINT, Instant.now().minus(Duration.ofMinutes(1))));
+                expiredActor, expiredKey, hash, ENDPOINT, Instant.now().minus(Duration.ofMinutes(1))));
+        assertThatThrownBy(() -> idempotencyService.acquire(expiredActor, expiredKey, ENDPOINT, hash))
+                .isInstanceOf(ConflictException.class)
+                .extracting("errorCode")
+                .isEqualTo("IDEMPOTENCY_KEY_EXPIRED");
+
+        // purgeExpired removes only the expired record
         int purged = idempotencyService.purgeExpired();
         assertThat(purged).isEqualTo(1);
         assertThat(idempotencyKeyRepository.existsByActorIdAndIdempotencyKey(actorId, key)).isTrue();

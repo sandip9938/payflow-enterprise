@@ -22,7 +22,7 @@ class HashUtilsTest {
     }
 
     @Test
-    void canonicalJsonSha256IgnoresObjectKeyOrderAndWhitespaceButPreservesArrayOrder() {
+    void canonicalJsonSha256IgnoresObjectKeyOrderAndWhitespaceButPreservesArrayOrder() throws Exception {
         String jsonA = """
                 { "to": "bob", "amount": 100, "meta": { "b": 2, "a": 1 }, "tags": ["x", "y"] }
                 """;
@@ -35,6 +35,8 @@ class HashUtilsTest {
 
         assertThat(hashA).hasSize(64).isEqualTo(hashB);
         assertThat(hashArray).isNotEqualTo(hashA);
+        assertThat(HashUtils.canonicalJsonSha256(objectMapper.readTree(jsonA), objectMapper)).isEqualTo(hashA);
+        assertThat(HashUtils.canonicalJsonSha256(null, objectMapper)).isEqualTo(HashUtils.sha256Hex("null"));
 
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("to", "bob");
@@ -44,6 +46,10 @@ class HashUtilsTest {
         assertThat(HashUtils.canonicalJsonSha256(map, objectMapper)).isEqualTo(hashA);
 
         assertThatThrownBy(() -> HashUtils.canonicalJsonSha256("{not-json", objectMapper))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HashUtils.canonicalJsonSha256("", objectMapper))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HashUtils.canonicalJsonSha256("   ", objectMapper))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

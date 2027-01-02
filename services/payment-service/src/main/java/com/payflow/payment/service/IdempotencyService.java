@@ -94,7 +94,8 @@ public class IdempotencyService {
     /**
      * Atomically reserves a new {@code IN_PROGRESS} slot or resolves an existing record:
      * <ul>
-     *   <li>Matching hash + endpoint and {@code COMPLETED} -> returns {@link IdempotencyAcquireResult.Replay}</li>
+     *   <li>Expired existing record -&gt; throws {@code 409 IDEMPOTENCY_KEY_EXPIRED}</li>
+     *   <li>Matching hash + endpoint and {@code COMPLETED} -&gt; returns {@link IdempotencyAcquireResult.Replay}</li>
      *   <li>Matching hash + endpoint and {@code FAILED} with cached response -> returns {@link IdempotencyAcquireResult.Replay}</li>
      *   <li>Different hash or endpoint -> throws {@code 409 IDEMPOTENCY_KEY_REUSED}</li>
      *   <li>Concurrent {@code IN_PROGRESS} -> throws {@code 409 IDEMPOTENCY_KEY_IN_PROGRESS}</li>
@@ -180,6 +181,16 @@ public class IdempotencyService {
             String endpoint,
             String requestHash
     ) {
+        if (existing.isExpired(clock.instant())) {
+            log.warn("Rejected expired idempotency key [recordId={}, actorId={}, endpoint={}]",
+                    existing.getId(), existing.getActorId(), endpoint);
+            throw new ConflictException(
+                    "IDEMPOTENCY_KEY_EXPIRED",
+                    "Idempotency Key Expired",
+                    "This Idempotency-Key has expired. Please retry with a new Idempotency-Key."
+            );
+        }
+
         if (!existing.matchesRequestHash(requestHash) || !existing.getEndpoint().equals(endpoint)) {
             log.warn("Rejected reused idempotency key with mismatched request [recordId={}, actorId={}, endpoint={}]",
                     existing.getId(), existing.getActorId(), endpoint);

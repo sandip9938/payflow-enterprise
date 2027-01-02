@@ -155,6 +155,28 @@ class IdempotencyServiceTest {
                 .isInstanceOf(ConflictException.class)
                 .extracting("errorCode")
                 .isEqualTo("IDEMPOTENCY_KEY_FAILED");
+
+        // Expired IN_PROGRESS (expiresAt == FIXED_NOW) -> 409 IDEMPOTENCY_KEY_EXPIRED
+        IdempotencyKey expiredInProgress = new IdempotencyKey(actorId, key, HASH_1, ENDPOINT, FIXED_NOW);
+        ReflectionTestUtils.setField(expiredInProgress, "id", UUID.randomUUID());
+        when(idempotencyKeyRepository.findByActorIdAndIdempotencyKey(actorId, key))
+                .thenReturn(Optional.of(expiredInProgress));
+        assertThatThrownBy(() -> idempotencyService.acquire(actorId, key, ENDPOINT, HASH_1))
+                .isInstanceOf(ConflictException.class)
+                .extracting("errorCode")
+                .isEqualTo("IDEMPOTENCY_KEY_EXPIRED");
+
+        // Expired COMPLETED (expiresAt < FIXED_NOW) -> 409 IDEMPOTENCY_KEY_EXPIRED
+        IdempotencyKey expiredCompleted = new IdempotencyKey(
+                actorId, key, HASH_1, ENDPOINT, FIXED_NOW.minusSeconds(1));
+        ReflectionTestUtils.setField(expiredCompleted, "id", UUID.randomUUID());
+        expiredCompleted.markCompleted(201, "{\"paymentId\":\"p-old\"}");
+        when(idempotencyKeyRepository.findByActorIdAndIdempotencyKey(actorId, key))
+                .thenReturn(Optional.of(expiredCompleted));
+        assertThatThrownBy(() -> idempotencyService.acquire(actorId, key, ENDPOINT, HASH_1))
+                .isInstanceOf(ConflictException.class)
+                .extracting("errorCode")
+                .isEqualTo("IDEMPOTENCY_KEY_EXPIRED");
     }
 
     @Test

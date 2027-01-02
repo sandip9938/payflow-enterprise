@@ -47,6 +47,10 @@ public final class HashUtils {
     /**
      * Computes a canonical SHA-256 hex digest for a JSON payload object by recursively sorting
      * object keys lexicographically while preserving array element order.
+     *
+     * <p>Jackson numeric formatting is preserved ({@code 100} and {@code 100.00} produce different
+     * digests when passed as raw JSON strings), so callers should prefer hashing typed request DTOs
+     * with normalized monetary scales.</p>
      */
     public static String canonicalJsonSha256(Object payload, ObjectMapper objectMapper) {
         Objects.requireNonNull(objectMapper, "objectMapper must not be null");
@@ -56,10 +60,16 @@ public final class HashUtils {
         } else if (payload instanceof JsonNode node) {
             root = node;
         } else if (payload instanceof String rawJson) {
+            if (rawJson.isBlank()) {
+                throw new IllegalArgumentException("payload string is not valid JSON");
+            }
             try {
                 root = objectMapper.readTree(rawJson);
             } catch (JsonProcessingException ex) {
                 throw new IllegalArgumentException("payload string is not valid JSON", ex);
+            }
+            if (root == null || root.isMissingNode()) {
+                throw new IllegalArgumentException("payload string is not valid JSON");
             }
         } else {
             root = objectMapper.valueToTree(payload);
