@@ -44,6 +44,9 @@ payflow:
       issuer: ${JWT_ISSUER:payflow-enterprise}
   account:
     default-currency: ${DEFAULT_CURRENCY:INR}
+  reconciliation:
+    scheduler-enabled: ${RECONCILIATION_SCHEDULER_ENABLED:true}
+    cron: ${RECONCILIATION_CRON:0 0 2 * * *}
   audit:
     enabled: ${AUDIT_FORWARDING_ENABLED:true}
     payment-base-url: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}
