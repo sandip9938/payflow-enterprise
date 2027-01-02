@@ -16,6 +16,7 @@ import com.payflow.ledger.repository.LedgerEntryRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -65,9 +66,13 @@ public class LedgerService {
     }
 
     /**
-     * Atomically validates, locks affected accounts in ascending UUID order, posts an immutable
-     * {@link JournalTransaction} and append-only {@link LedgerEntry} rows, and updates cached
-     * {@code accounts.balance} values.
+     * Atomically validates, locks affected accounts in ascending UUID order, applies balance
+     * mutations, posts an immutable {@link JournalTransaction} and append-only {@link LedgerEntry}
+     * rows, and flushes updated {@code accounts.balance} values.
+     *
+     * <p>Entry timestamps are truncated to microsecond precision and incremented per leg by
+     * 1 &mu;s to preserve deterministic statement ordering in PostgreSQL {@code TIMESTAMPTZ}
+     * for multi-leg same-account journals.</p>
      */
     @Transactional
     public LedgerPostingResult post(LedgerPostingCommand command) {
@@ -81,12 +86,20 @@ public class LedgerService {
         String description = validateDescription(command.description());
         List<NormalizedLeg> legs = validateAndNormalizeLegs(command.legs());
 
-        if (command.originalJournalId() != null
-                && journalTransactionRepository.findById(command.originalJournalId()).isEmpty()) {
-            throw new ResourceNotFoundException(
-                    "ORIGINAL_JOURNAL_NOT_FOUND",
-                    "Original journal transaction " + command.originalJournalId() + " was not found."
-            );
+        if (command.originalJournalId() != null) {
+            JournalTransaction originalJournal = journalTransactionRepository.findById(command.originalJournalId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "ORIGINAL_JOURNAL_NOT_FOUND",
+                            "Original journal transaction " + command.originalJournalId() + " was not found."
+                    ));
+            if (!currency.equals(originalJournal.getCurrency())) {
+                throw new BusinessRuleException(
+                        "CURRENCY_MISMATCH",
+                        "Currency Mismatch",
+                        "Journal currency " + currency + " does not match original journal currency "
+                                + originalJournal.getCurrency() + "."
+                );
+            }
         }
 
         if (journalTransactionRepository.existsByReferenceCode(referenceCode)) {
@@ -119,7 +132,23 @@ public class LedgerService {
             }
         }
 
-        Instant postedAt = clock.instant();
+        Instant postedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        List<AppliedLeg> appliedLegs = new ArrayList<>(legs.size());
+        for (int i = 0; i < legs.size(); i++) {
+            NormalizedLeg leg = legs.get(i);
+            Account account = lockedAccounts.get(leg.accountId());
+            BigDecimal balanceAfter = leg.direction() == LedgerDirection.CREDIT
+                    ? account.credit(leg.amount())
+                    : account.debit(leg.amount());
+            appliedLegs.add(new AppliedLeg(
+                    account.getId(),
+                    leg.direction(),
+                    leg.amount(),
+                    balanceAfter,
+                    postedAt.plus(i, ChronoUnit.MICROS)
+            ));
+        }
+
         JournalTransaction journal = persistJournal(
                 new JournalTransaction(
                         referenceCode,
@@ -132,20 +161,15 @@ public class LedgerService {
                 )
         );
 
-        List<LedgerEntry> entries = new ArrayList<>(legs.size());
-        for (NormalizedLeg leg : legs) {
-            Account account = lockedAccounts.get(leg.accountId());
-            BigDecimal balanceAfter = leg.direction() == LedgerDirection.CREDIT
-                    ? account.credit(leg.amount())
-                    : account.debit(leg.amount());
-
+        List<LedgerEntry> entries = new ArrayList<>(appliedLegs.size());
+        for (AppliedLeg applied : appliedLegs) {
             entries.add(new LedgerEntry(
                     journal.getId(),
-                    account.getId(),
-                    leg.direction(),
-                    leg.amount(),
-                    balanceAfter,
-                    postedAt
+                    applied.accountId(),
+                    applied.direction(),
+                    applied.amount(),
+                    applied.balanceAfter(),
+                    applied.createdAt()
             ));
         }
 
@@ -280,5 +304,14 @@ public class LedgerService {
     }
 
     private record NormalizedLeg(UUID accountId, LedgerDirection direction, BigDecimal amount) {
+    }
+
+    private record AppliedLeg(
+            UUID accountId,
+            LedgerDirection direction,
+            BigDecimal amount,
+            BigDecimal balanceAfter,
+            Instant createdAt
+    ) {
     }
 }

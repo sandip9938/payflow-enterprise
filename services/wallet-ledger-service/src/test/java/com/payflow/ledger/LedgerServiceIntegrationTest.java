@@ -178,6 +178,21 @@ class LedgerServiceIntegrationTest extends AbstractIntegrationTest {
                         new BigDecimal("50.0000"));
         assertThat(balanceOf(alice.getId())).isEqualByComparingTo("50.0000");
         assertThat(balanceOf(bob.getId())).isEqualByComparingTo("50.0000");
+
+        // Verify deterministic PostgreSQL ordering on both journal and account statement queries
+        assertThat(ledgerEntryRepository.findAllByJournalIdOrderByCreatedAtAscIdAsc(result.journal().getId()))
+                .extracting(LedgerEntry::getBalanceAfter)
+                .containsExactly(
+                        new BigDecimal("70.0000"),
+                        new BigDecimal("50.0000"),
+                        new BigDecimal("50.0000"));
+
+        assertThat(ledgerEntryRepository.findAllByAccountIdOrderByCreatedAtDescIdDesc(alice.getId()))
+                .extracting(LedgerEntry::getBalanceAfter)
+                .containsExactly(
+                        new BigDecimal("50.0000"),
+                        new BigDecimal("70.0000"),
+                        new BigDecimal("100.0000"));
     }
 
     @Test
@@ -188,12 +203,17 @@ class LedgerServiceIntegrationTest extends AbstractIntegrationTest {
         Account aliceUsd = accountService.provisionPersonalWallet(aliceOwner, "USD").account();
         Account clearing = accountService.getSystemAccount(AccountType.SYSTEM_CLEARING, "INR");
 
-        ledgerService.post(new LedgerPostingCommand(
+        LedgerPostingResult originalDeposit = ledgerService.post(new LedgerPostingCommand(
                 "DEP-RB-1", JournalTxType.DEPOSIT, "INR", null, null, null,
                 List.of(
                         new LedgerPostingLeg(clearing.getId(), LedgerDirection.DEBIT, new BigDecimal("50.00")),
                         new LedgerPostingLeg(alice.getId(), LedgerDirection.CREDIT, new BigDecimal("50.00"))
                 )));
+
+        Account closedWallet = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        accountService.updateAccountStatus(closedWallet.getId(), UUID.randomUUID(), AccountStatus.CLOSED, null);
+
+        Account bobUsd = accountService.provisionPersonalWallet(UUID.randomUUID(), "USD").account();
 
         int journalsBefore = count("journal_transactions");
         int entriesBefore = count("ledger_entries");
@@ -243,6 +263,28 @@ class LedgerServiceIntegrationTest extends AbstractIntegrationTest {
                 .extracting("errorCode")
                 .isEqualTo("CURRENCY_MISMATCH");
 
+        // Cross-currency originalJournalId (USD refund referencing INR deposit)
+        assertThatThrownBy(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-CROSS-CUR-1", JournalTxType.REFUND, "USD", null, originalDeposit.journal().getId(), null,
+                List.of(
+                        new LedgerPostingLeg(aliceUsd.getId(), LedgerDirection.DEBIT, new BigDecimal("1.00")),
+                        new LedgerPostingLeg(bobUsd.getId(), LedgerDirection.CREDIT, new BigDecimal("1.00"))
+                ))))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("CURRENCY_MISMATCH");
+
+        // Closed account
+        assertThatThrownBy(() -> ledgerService.post(new LedgerPostingCommand(
+                "CLOSED-1", JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(alice.getId(), LedgerDirection.DEBIT, new BigDecimal("10.00")),
+                        new LedgerPostingLeg(closedWallet.getId(), LedgerDirection.CREDIT, new BigDecimal("10.00"))
+                ))))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("errorCode")
+                .isEqualTo("ACCOUNT_NOT_ACTIVE");
+
         // Frozen wallet
         accountService.updateAccountStatus(bob.getId(), UUID.randomUUID(), AccountStatus.FROZEN, null);
         assertThatThrownBy(() -> ledgerService.post(new LedgerPostingCommand(
@@ -259,8 +301,107 @@ class LedgerServiceIntegrationTest extends AbstractIntegrationTest {
         assertThat(count("ledger_entries")).isEqualTo(entriesBefore);
         assertThat(balanceOf(alice.getId())).isEqualByComparingTo("50.0000");
         assertThat(balanceOf(bob.getId())).isEqualByComparingTo("0.0000");
+        assertThat(balanceOf(closedWallet.getId())).isEqualByComparingTo("0.0000");
         assertThat(accountRepository.findById(alice.getId()).orElseThrow().getVersion())
                 .isEqualTo(aliceVersionBefore);
+    }
+
+    @Test
+    void concurrentDuplicateReferenceCodeAcrossDisjointAccountsAllowsExactlyOne() throws Exception {
+        Account alice = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        Account bob = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        Account carol = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        Account dave = accountService.provisionPersonalWallet(UUID.randomUUID(), "INR").account();
+        Account clearing = accountService.getSystemAccount(AccountType.SYSTEM_CLEARING, "INR");
+
+        ledgerService.post(new LedgerPostingCommand(
+                "DEP-DUP-A", JournalTxType.DEPOSIT, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(clearing.getId(), LedgerDirection.DEBIT, new BigDecimal("100.00")),
+                        new LedgerPostingLeg(alice.getId(), LedgerDirection.CREDIT, new BigDecimal("100.00"))
+                )));
+        ledgerService.post(new LedgerPostingCommand(
+                "DEP-DUP-C", JournalTxType.DEPOSIT, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(clearing.getId(), LedgerDirection.DEBIT, new BigDecimal("100.00")),
+                        new LedgerPostingLeg(carol.getId(), LedgerDirection.CREDIT, new BigDecimal("100.00"))
+                )));
+
+        String sharedRef = "RACE-REF-001";
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<String> abFuture = executor.submit(() -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                try {
+                    ledgerService.post(new LedgerPostingCommand(
+                            sharedRef, JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                            List.of(
+                                    new LedgerPostingLeg(alice.getId(), LedgerDirection.DEBIT, new BigDecimal("25.00")),
+                                    new LedgerPostingLeg(bob.getId(), LedgerDirection.CREDIT, new BigDecimal("25.00"))
+                            )));
+                    return "AB_WON";
+                } catch (ConflictException ex) {
+                    assertThat(ex.getErrorCode()).isEqualTo("DUPLICATE_JOURNAL_REFERENCE");
+                    return "CONFLICT";
+                }
+            });
+            Future<String> cdFuture = executor.submit(() -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                try {
+                    ledgerService.post(new LedgerPostingCommand(
+                            sharedRef, JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                            List.of(
+                                    new LedgerPostingLeg(carol.getId(), LedgerDirection.DEBIT, new BigDecimal("40.00")),
+                                    new LedgerPostingLeg(dave.getId(), LedgerDirection.CREDIT, new BigDecimal("40.00"))
+                            )));
+                    return "CD_WON";
+                } catch (ConflictException ex) {
+                    assertThat(ex.getErrorCode()).isEqualTo("DUPLICATE_JOURNAL_REFERENCE");
+                    return "CONFLICT";
+                }
+            });
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            String abOutcome = abFuture.get(10, TimeUnit.SECONDS);
+            String cdOutcome = cdFuture.get(10, TimeUnit.SECONDS);
+
+            assertThat(List.of(abOutcome, cdOutcome)).containsOnlyOnce("CONFLICT");
+
+            Integer journalCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM journal_transactions WHERE reference_code = ?",
+                    Integer.class, sharedRef);
+            assertThat(journalCount).isEqualTo(1);
+
+            UUID winningJournalId = jdbcTemplate.queryForObject(
+                    "SELECT id FROM journal_transactions WHERE reference_code = ?",
+                    UUID.class, sharedRef);
+            assertThat(ledgerEntryRepository.findAllByJournalIdOrderByCreatedAtAscIdAsc(winningJournalId))
+                    .hasSize(2);
+
+            if ("AB_WON".equals(abOutcome)) {
+                assertThat(balanceOf(alice.getId())).isEqualByComparingTo("75.0000");
+                assertThat(balanceOf(bob.getId())).isEqualByComparingTo("25.0000");
+                assertThat(balanceOf(carol.getId())).isEqualByComparingTo("100.0000");
+                assertThat(balanceOf(dave.getId())).isEqualByComparingTo("0.0000");
+            } else {
+                assertThat(balanceOf(alice.getId())).isEqualByComparingTo("100.0000");
+                assertThat(balanceOf(bob.getId())).isEqualByComparingTo("0.0000");
+                assertThat(balanceOf(carol.getId())).isEqualByComparingTo("60.0000");
+                assertThat(balanceOf(dave.getId())).isEqualByComparingTo("40.0000");
+            }
+        }
+
+        BigDecimal globalNet = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(CASE WHEN direction = 'CREDIT' THEN amount ELSE -amount END), 0)
+                FROM ledger_entries
+                """, BigDecimal.class);
+        assertThat(globalNet).isEqualByComparingTo("0.0000");
     }
 
     @Test

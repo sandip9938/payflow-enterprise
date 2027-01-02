@@ -1,6 +1,8 @@
 package com.payflow.ledger.service;
 
 import com.payflow.ledger.domain.JournalTxType;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,6 +21,6 @@ public record LedgerPostingCommand(
 ) {
 
     public LedgerPostingCommand {
-        legs = legs == null ? List.of() : List.copyOf(legs);
+        legs = legs == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(legs));
     }
 }

@@ -3,6 +3,7 @@ package com.payflow.ledger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -26,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -143,6 +145,41 @@ class LedgerServiceTest {
                         new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
                 "INVALID_CURRENCY");
 
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "X".repeat(JournalTransaction.MAX_REFERENCE_CODE_LENGTH + 1),
+                JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(a, LedgerDirection.DEBIT, new BigDecimal("10.00")),
+                        new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
+                "INVALID_REFERENCE_CODE");
+
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-DESC", JournalTxType.P2P_TRANSFER, "INR",
+                "d".repeat(JournalTransaction.MAX_DESCRIPTION_LENGTH + 1), null, null,
+                List.of(
+                        new LedgerPostingLeg(a, LedgerDirection.DEBIT, new BigDecimal("10.00")),
+                        new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
+                "INVALID_DESCRIPTION");
+
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-NULL-LEG", JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                Arrays.asList(null, new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
+                "INVALID_JOURNAL_LEG");
+
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-NULL-ACC", JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(null, LedgerDirection.DEBIT, new BigDecimal("10.00")),
+                        new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
+                "INVALID_JOURNAL_LEG");
+
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-NULL-DIR", JournalTxType.P2P_TRANSFER, "INR", null, null, null,
+                List.of(
+                        new LedgerPostingLeg(a, null, new BigDecimal("10.00")),
+                        new LedgerPostingLeg(b, LedgerDirection.CREDIT, new BigDecimal("10.00"))))),
+                "INVALID_JOURNAL_LEG");
+
         verifyNoInteractions(accountLockService, ledgerEntryRepository, accountRepository);
     }
 
@@ -163,6 +200,16 @@ class LedgerServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class)
                 .extracting("errorCode")
                 .isEqualTo("ORIGINAL_JOURNAL_NOT_FOUND");
+
+        // Cross-currency originalJournalId (USD original vs INR refund)
+        UUID usdOriginalId = UUID.randomUUID();
+        JournalTransaction usdOriginal = new JournalTransaction(
+                "ORIG-USD-1", JournalTxType.MERCHANT_PAYMENT, "USD", null, null, null, FIXED_NOW);
+        ReflectionTestUtils.setField(usdOriginal, "id", usdOriginalId);
+        when(journalTransactionRepository.findById(usdOriginalId)).thenReturn(Optional.of(usdOriginal));
+        assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
+                "REF-ORIG-CUR", JournalTxType.REFUND, "INR", null, usdOriginalId, null, legs)),
+                "CURRENCY_MISMATCH");
 
         when(journalTransactionRepository.existsByReferenceCode("REF-DUP")).thenReturn(true);
         assertThatThrownBy(() -> ledgerService.post(new LedgerPostingCommand(
@@ -190,21 +237,16 @@ class LedgerServiceTest {
                 "REF-FRZ", JournalTxType.P2P_TRANSFER, "INR", null, null, null, legs)),
                 "ACCOUNT_NOT_ACTIVE");
 
-        // Insufficient funds on non-system wallet
+        // Insufficient funds on non-system wallet must fail BEFORE flushing journal_transactions
         Account aliceLow = personal(aliceId, "INR", "49.9999", AccountStatus.ACTIVE);
-        UUID journalId = UUID.randomUUID();
         when(journalTransactionRepository.existsByReferenceCode("REF-LOW")).thenReturn(false);
         when(accountLockService.lockAccounts(List.of(aliceId, bobId)))
                 .thenReturn(mapOf(aliceLow, bobInr));
-        when(journalTransactionRepository.saveAndFlush(any(JournalTransaction.class))).thenAnswer(inv -> {
-            JournalTransaction j = inv.getArgument(0);
-            ReflectionTestUtils.setField(j, "id", journalId);
-            return j;
-        });
 
         assertBusinessRule(() -> ledgerService.post(new LedgerPostingCommand(
                 "REF-LOW", JournalTxType.P2P_TRANSFER, "INR", null, null, null, legs)),
                 "INSUFFICIENT_FUNDS");
+        verify(journalTransactionRepository, never()).saveAndFlush(any());
         verifyNoInteractions(ledgerEntryRepository);
     }
 
@@ -254,6 +296,11 @@ class LedgerServiceTest {
                         new BigDecimal("398.0000"),
                         new BigDecimal("125.0000"),
                         new BigDecimal("12.0000"));
+        assertThat(result.entries()).extracting(LedgerEntry::getCreatedAt)
+                .containsExactly(
+                        FIXED_NOW,
+                        FIXED_NOW.plus(1, ChronoUnit.MICROS),
+                        FIXED_NOW.plus(2, ChronoUnit.MICROS));
         verify(accountRepository).saveAllAndFlush(any());
     }
 
