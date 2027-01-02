@@ -1,5 +1,6 @@
 package com.payflow.merchant.domain;
 
+import com.payflow.common.exception.InvalidStateTransitionException;
 import com.payflow.common.persistence.BaseEntity;
 import com.payflow.common.util.MoneyUtils;
 import jakarta.persistence.Column;
@@ -16,9 +17,18 @@ import java.util.Objects;
 import java.util.UUID;
 import org.hibernate.proxy.HibernateProxy;
 
+/**
+ * Merchant settlement payout aggregate mapped to {@code settlement_payouts}.
+ *
+ * <p>The {@code paymentId} column stores the posted {@code SETTLEMENT} ledger journal ID so a
+ * subsequent rejection can link its compensating {@code REVERSAL} journal via
+ * {@code original_journal_id} without altering {@code V6}.</p>
+ */
 @Entity
 @Table(name = "settlement_payouts")
 public class SettlementPayout extends BaseEntity {
+
+    public static final int MAX_BANK_REFERENCE_LENGTH = 128;
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -40,7 +50,7 @@ public class SettlementPayout extends BaseEntity {
     @Column(name = "currency", nullable = false, length = 3, updatable = false)
     private String currency;
 
-    @Column(name = "bank_reference", length = 128)
+    @Column(name = "bank_reference", length = MAX_BANK_REFERENCE_LENGTH)
     private String bankReference;
 
     @Enumerated(EnumType.STRING)
@@ -59,11 +69,81 @@ public class SettlementPayout extends BaseEntity {
     }
 
     public SettlementPayout(UUID merchantId, UUID sourceAccountId, BigDecimal amount, String currency) {
+        this(merchantId, sourceAccountId, amount, currency, null);
+    }
+
+    public SettlementPayout(
+            UUID merchantId,
+            UUID sourceAccountId,
+            BigDecimal amount,
+            String currency,
+            String bankReference
+    ) {
         this.merchantId = Objects.requireNonNull(merchantId, "merchantId must not be null");
         this.sourceAccountId = Objects.requireNonNull(sourceAccountId, "sourceAccountId must not be null");
         this.amount = MoneyUtils.requirePositive(amount, "amount");
         this.currency = Merchant.normalizeCurrency(currency);
+        this.bankReference = normalizeBankReference(bankReference);
         this.status = SettlementStatus.REQUESTED;
+    }
+
+    public void attachJournalId(UUID journalId) {
+        this.paymentId = Objects.requireNonNull(journalId, "journalId must not be null");
+    }
+
+    public void approve(UUID adminUserId) {
+        Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        if (this.status != SettlementStatus.REQUESTED) {
+            throw invalidTransition(SettlementStatus.APPROVED);
+        }
+        this.status = SettlementStatus.APPROVED;
+        this.reviewedBy = adminUserId;
+    }
+
+    public void markPaid(UUID adminUserId, String bankReference) {
+        Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        if (this.status != SettlementStatus.REQUESTED && this.status != SettlementStatus.APPROVED) {
+            throw invalidTransition(SettlementStatus.PAID);
+        }
+        String normalized = normalizeBankReference(bankReference);
+        if (normalized != null) {
+            this.bankReference = normalized;
+        }
+        this.status = SettlementStatus.PAID;
+        this.reviewedBy = adminUserId;
+    }
+
+    public void reject(UUID adminUserId) {
+        Objects.requireNonNull(adminUserId, "adminUserId must not be null");
+        if (this.status != SettlementStatus.REQUESTED && this.status != SettlementStatus.APPROVED) {
+            throw invalidTransition(SettlementStatus.REJECTED);
+        }
+        this.status = SettlementStatus.REJECTED;
+        this.reviewedBy = adminUserId;
+    }
+
+    public boolean canReject() {
+        return this.status == SettlementStatus.REQUESTED || this.status == SettlementStatus.APPROVED;
+    }
+
+    private InvalidStateTransitionException invalidTransition(SettlementStatus target) {
+        return new InvalidStateTransitionException(
+                "INVALID_SETTLEMENT_STATUS_TRANSITION",
+                "Invalid Settlement Status Transition",
+                "Cannot transition settlement payout from " + this.status + " to " + target + "."
+        );
+    }
+
+    private static String normalizeBankReference(String ref) {
+        if (ref == null || ref.isBlank()) {
+            return null;
+        }
+        String trimmed = ref.trim();
+        if (trimmed.length() > MAX_BANK_REFERENCE_LENGTH) {
+            throw new IllegalArgumentException(
+                    "bankReference must not exceed " + MAX_BANK_REFERENCE_LENGTH + " characters");
+        }
+        return trimmed;
     }
 
     public UUID getId() {
