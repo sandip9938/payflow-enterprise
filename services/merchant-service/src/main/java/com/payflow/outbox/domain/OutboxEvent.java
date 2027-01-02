@@ -85,8 +85,9 @@ public class OutboxEvent {
         this.nextAttemptAt = now;
     }
 
-    public void markProcessing() {
+    public void markProcessing(Instant leaseUntil) {
         this.status = OutboxStatus.PROCESSING;
+        this.nextAttemptAt = Objects.requireNonNull(leaseUntil, "leaseUntil must not be null");
     }
 
     public void markPublished(Instant now) {

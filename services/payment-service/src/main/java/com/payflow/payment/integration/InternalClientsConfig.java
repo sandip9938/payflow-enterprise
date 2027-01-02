@@ -23,6 +23,11 @@ public class InternalClientsConfig {
         return buildClient(properties.identityBaseUrl(), properties);
     }
 
+    @Bean("merchantRestClient")
+    public RestClient merchantRestClient(InternalClientProperties properties) {
+        return buildClient(properties.merchantBaseUrl(), properties);
+    }
+
     private static RestClient buildClient(String baseUrl, InternalClientProperties properties) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout((int) properties.connectTimeout().toMillis());

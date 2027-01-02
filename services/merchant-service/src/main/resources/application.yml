@@ -50,8 +50,10 @@ payflow:
     batch-size: ${OUTBOX_BATCH_SIZE:50}
     max-attempts: ${OUTBOX_MAX_ATTEMPTS:5}
     base-backoff: ${OUTBOX_BASE_BACKOFF:PT10S}
+    processing-lease: ${OUTBOX_PROCESSING_LEASE:PT30S}
     poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:5000}
     scheduler-enabled: ${OUTBOX_SCHEDULER_ENABLED:true}
+    allow-insecure-http: ${OUTBOX_ALLOW_INSECURE_HTTP:true}
   clients:
     wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
     identity-base-url: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}

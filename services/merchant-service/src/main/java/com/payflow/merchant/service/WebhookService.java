@@ -12,10 +12,14 @@ import com.payflow.merchant.domain.Merchant;
 import com.payflow.merchant.domain.WebhookEndpoint;
 import com.payflow.merchant.repository.MerchantRepository;
 import com.payflow.merchant.repository.WebhookEndpointRepository;
+import com.payflow.outbox.config.OutboxProperties;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -33,15 +37,18 @@ public class WebhookService {
     private final MerchantRepository merchantRepository;
     private final WebhookEndpointRepository webhookEndpointRepository;
     private final ObjectMapper objectMapper;
+    private final OutboxProperties outboxProperties;
 
     public WebhookService(
             MerchantRepository merchantRepository,
             WebhookEndpointRepository webhookEndpointRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            OutboxProperties outboxProperties
     ) {
         this.merchantRepository = Objects.requireNonNull(merchantRepository);
         this.webhookEndpointRepository = Objects.requireNonNull(webhookEndpointRepository);
         this.objectMapper = Objects.requireNonNull(objectMapper);
+        this.outboxProperties = Objects.requireNonNull(outboxProperties);
     }
 
     @Transactional
@@ -49,7 +56,8 @@ public class WebhookService {
         Objects.requireNonNull(ownerUserId, "ownerUserId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        String validatedUrl = validateWebhookUrl(request.url());
+        String validatedUrl = validateWebhookUrl(
+                request.url(), Boolean.TRUE.equals(outboxProperties.allowInsecureHttp()));
         List<String> events = request.events().stream().map(String::trim).distinct().toList();
         Merchant merchant = merchantRepository.findByOwnerUserId(ownerUserId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -85,24 +93,70 @@ public class WebhookService {
                 .toList();
     }
 
-    private static String validateWebhookUrl(String url) {
+    /**
+     * Validates webhook destination URL format and, when {@code allowInsecureHttp} is {@code false},
+     * enforces HTTPS and rejects loopback, link-local, site-local, any-local, and multicast hosts
+     * (DNS pinning at delivery time is deferred as optional hardening).
+     */
+    public static String validateWebhookUrl(String url, boolean allowInsecureHttp) {
         if (url == null || url.isBlank()) {
             throw new BusinessRuleException("INVALID_WEBHOOK_URL", "Webhook URL must not be blank.");
         }
         String trimmed = url.trim();
+        URI uri;
         try {
-            URI uri = URI.create(trimmed);
-            String scheme = uri.getScheme();
-            if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
-                    || uri.getHost() == null || uri.getHost().isBlank()) {
-                throw new BusinessRuleException(
-                        "INVALID_WEBHOOK_URL",
-                        "Webhook URL must be a valid http or https URL with a host."
-                );
-            }
-            return trimmed;
+            uri = URI.create(trimmed);
         } catch (IllegalArgumentException ex) {
             throw new BusinessRuleException("INVALID_WEBHOOK_URL", "Webhook URL is malformed.");
+        }
+        String scheme = uri.getScheme();
+        String rawHost = uri.getHost();
+        if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
+                || rawHost == null || rawHost.isBlank()) {
+            throw new BusinessRuleException(
+                    "INVALID_WEBHOOK_URL",
+                    "Webhook URL must be a valid http or https URL with a host."
+            );
+        }
+        if (!allowInsecureHttp) {
+            if (!"https".equalsIgnoreCase(scheme)) {
+                throw new BusinessRuleException(
+                        "INVALID_WEBHOOK_URL",
+                        "Webhook URL must use https when insecure HTTP is disabled."
+                );
+            }
+            String host = rawHost.startsWith("[") && rawHost.endsWith("]")
+                    ? rawHost.substring(1, rawHost.length() - 1)
+                    : rawHost;
+            String normalizedHost = host.toLowerCase(Locale.ROOT);
+            if ("localhost".equals(normalizedHost) || normalizedHost.endsWith(".localhost")) {
+                throw new BusinessRuleException(
+                        "INVALID_WEBHOOK_URL",
+                        "Webhook URL must not target a localhost address."
+                );
+            }
+            rejectDisallowedAddresses(host);
+        }
+        return trimmed;
+    }
+
+    private static void rejectDisallowedAddresses(String host) {
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            for (InetAddress address : addresses) {
+                if (address.isLoopbackAddress()
+                        || address.isLinkLocalAddress()
+                        || address.isSiteLocalAddress()
+                        || address.isAnyLocalAddress()
+                        || address.isMulticastAddress()) {
+                    throw new BusinessRuleException(
+                            "INVALID_WEBHOOK_URL",
+                            "Webhook URL must not target a private, loopback, or link-local address."
+                    );
+                }
+            }
+        } catch (UnknownHostException ignored) {
+            // Hostname could not be resolved in this environment; allow syntactically valid HTTPS host.
         }
     }
 

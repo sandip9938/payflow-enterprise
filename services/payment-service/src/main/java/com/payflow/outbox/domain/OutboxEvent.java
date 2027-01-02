@@ -73,6 +73,35 @@ public class OutboxEvent {
         this.nextAttemptAt = now;
     }
 
+    public void markProcessing(Instant leaseUntil) {
+        this.status = OutboxStatus.PROCESSING;
+        this.nextAttemptAt = Objects.requireNonNull(leaseUntil, "leaseUntil must not be null");
+    }
+
+    public void markPublished(Instant now) {
+        this.status = OutboxStatus.PUBLISHED;
+        this.publishedAt = Objects.requireNonNull(now, "now must not be null");
+        this.lastError = null;
+    }
+
+    public void recordRetryOrDeadLetter(String error, Instant nextAttemptAt, int maxAttempts) {
+        this.attempts += 1;
+        this.lastError = truncate(error, MAX_LAST_ERROR_LENGTH);
+        if (this.attempts >= maxAttempts) {
+            this.status = OutboxStatus.FAILED_PERMANENT;
+        } else {
+            this.status = OutboxStatus.PENDING;
+            this.nextAttemptAt = Objects.requireNonNull(nextAttemptAt, "nextAttemptAt must not be null");
+        }
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.length() > maxLength ? value.substring(0, maxLength) : value;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -103,6 +132,10 @@ public class OutboxEvent {
 
     public Instant getNextAttemptAt() {
         return nextAttemptAt;
+    }
+
+    public String getLastError() {
+        return lastError;
     }
 
     public Instant getCreatedAt() {

@@ -90,7 +90,7 @@ public class OutboxDispatcher {
         List<OutboxEvent> claimed = transactionTemplate.execute(status -> {
             List<OutboxEvent> events = outboxEventRepository.claimDueEvents(now, properties.batchSize());
             for (OutboxEvent event : events) {
-                event.markProcessing();
+                event.markProcessing(now.plus(properties.processingLease()));
             }
             return events.isEmpty() ? List.<OutboxEvent>of() : outboxEventRepository.saveAllAndFlush(events);
         });

@@ -39,6 +39,8 @@ payflow:
       issuer: ${JWT_ISSUER:payflow-enterprise}
   merchant:
     api-key-environment-prefix: ${API_KEY_ENV_PREFIX:pf_live_}
+  outbox:
+    allow-insecure-http: false
   clients:
     wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL}
     identity-base-url: ${IDENTITY_SERVICE_URL}
