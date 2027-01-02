@@ -13,6 +13,8 @@ public interface WalletLedgerClient {
 
     AccountSnapshot getAccount(UUID accountId);
 
+    List<AccountSnapshot> getAccountsByOwner(UUID ownerUserId);
+
     AccountSnapshot getSystemAccount(String accountType, String currency);
 
     JournalPostingResponse postJournal(JournalPostingPayload payload);
