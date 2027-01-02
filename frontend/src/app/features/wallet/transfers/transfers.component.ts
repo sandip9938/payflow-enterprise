@@ -1,6 +1,8 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { AuthService } from '../../../core/auth/auth.service';
 import { ErrorStateService } from '../../../core/http/error-state.service';
 import { ToastService } from '../../../core/ui/toast.service';
 import { AccountSummary, DepositResponse, TransferResponse } from '../models/wallet.models';
@@ -44,27 +46,31 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
       </section>
 
       <div class="tab-bar" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          class="tab-btn"
-          [class.active]="activeTab() === 'transfer'"
-          (click)="switchTab('transfer')"
-        >
-          ↗ Send P2P Transfer
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="tab-btn"
-          [class.active]="activeTab() === 'deposit'"
-          (click)="switchTab('deposit')"
-        >
-          + Simulated Top-Up
-        </button>
+        @if (canTransfer()) {
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
+            [class.active]="activeTab() === 'transfer'"
+            (click)="switchTab('transfer')"
+          >
+            ↗ Send P2P Transfer
+          </button>
+        }
+        @if (canDeposit()) {
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
+            [class.active]="activeTab() === 'deposit'"
+            (click)="switchTab('deposit')"
+          >
+            + Simulated Top-Up
+          </button>
+        }
       </div>
 
-      @if (activeTab() === 'deposit') {
+      @if (activeTab() === 'deposit' && canDeposit()) {
         <section class="glass-card form-card">
           <div class="idem-bar mono">
             <div class="idem-left">
@@ -76,7 +82,7 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
             </div>
             <div class="idem-actions">
               <button type="button" class="btn btn-ghost xs-btn" (click)="copyKey(depositKey.key())">Copy</button>
-              <button type="button" class="btn btn-ghost xs-btn" (click)="depositKey.regenerate()">Regenerate</button>
+              <button type="button" class="btn btn-ghost xs-btn" (click)="resetDepositIntent()">Regenerate</button>
             </div>
           </div>
 
@@ -99,7 +105,10 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
 
             <div class="field">
               <label for="dep-note">Description (optional)</label>
-              <input id="dep-note" type="text" formControlName="description" placeholder="Simulated wallet top-up" />
+              <input id="dep-note" type="text" maxlength="500" formControlName="description" placeholder="Simulated wallet top-up" />
+              @if (depositForm.controls.description.touched && depositForm.controls.description.invalid) {
+                <span class="field-error">Description must be 500 characters or fewer.</span>
+              }
             </div>
 
             @if (depositPayloadChanged()) {
@@ -113,7 +122,12 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
                 {{ submitting() ? 'Processing…' : 'Submit Top-Up' }}
               </button>
               @if (lastDepositResult()) {
-                <button type="button" class="btn btn-ghost" (click)="submitDeposit()" [disabled]="submitting()">
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  (click)="submitDeposit()"
+                  [disabled]="submitting() || depositPayloadChanged() || depositKey.lastStatus() !== 'succeeded'"
+                >
                   Replay Same Key
                 </button>
                 <button type="button" class="btn btn-ghost" (click)="resetDepositIntent()">
@@ -138,7 +152,7 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
             </div>
           }
         </section>
-      } @else {
+      } @else if (canTransfer()) {
         <div class="transfer-grid">
           <section class="glass-card form-card">
             <div class="idem-bar mono">
@@ -151,7 +165,7 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
               </div>
               <div class="idem-actions">
                 <button type="button" class="btn btn-ghost xs-btn" (click)="copyKey(transferKey.key())">Copy</button>
-                <button type="button" class="btn btn-ghost xs-btn" (click)="transferKey.regenerate()">Regenerate</button>
+                <button type="button" class="btn btn-ghost xs-btn" (click)="resetTransferIntent()">Regenerate</button>
               </div>
             </div>
 
@@ -180,7 +194,10 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
 
               <div class="field">
                 <label for="trf-note">Note (optional)</label>
-                <input id="trf-note" type="text" formControlName="description" placeholder="Dinner split" />
+                <input id="trf-note" type="text" maxlength="500" formControlName="description" placeholder="Dinner split" />
+                @if (transferForm.controls.description.touched && transferForm.controls.description.invalid) {
+                  <span class="field-error">Note must be 500 characters or fewer.</span>
+                }
               </div>
 
               @if (transferPayloadChanged()) {
@@ -194,7 +211,12 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
                   {{ submitting() ? 'Posting Journal…' : 'Send P2P Transfer' }}
                 </button>
                 @if (lastTransferResult()) {
-                  <button type="button" class="btn btn-ghost" (click)="submitTransfer()" [disabled]="submitting()">
+                  <button
+                    type="button"
+                    class="btn btn-ghost"
+                    (click)="submitTransfer()"
+                    [disabled]="submitting() || transferPayloadChanged() || transferKey.lastStatus() !== 'succeeded'"
+                  >
                     Replay Same Key
                   </button>
                   <button type="button" class="btn btn-ghost" (click)="resetTransferIntent()">
@@ -505,11 +527,15 @@ const PRESET_AMOUNTS = [500, 2000, 10000] as const;
 export class TransfersComponent implements OnInit {
   private readonly fb = inject(FormBuilder);
   private readonly route = inject(ActivatedRoute);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly authService = inject(AuthService);
   private readonly walletService = inject(WalletService);
   private readonly errorState = inject(ErrorStateService);
   private readonly toast = inject(ToastService);
 
   readonly presets = PRESET_AMOUNTS;
+  readonly canTransfer = computed(() => this.authService.hasAnyRole(['ROLE_USER', 'ROLE_MERCHANT']));
+  readonly canDeposit = computed(() => this.authService.hasAnyRole(['ROLE_USER', 'ROLE_ADMIN']));
   readonly activeTab = signal<TransferTab>('transfer');
   readonly accounts = signal<AccountSummary[]>([]);
   readonly submitting = signal(false);
@@ -565,13 +591,13 @@ export class TransfersComponent implements OnInit {
 
   readonly depositForm = this.fb.nonNullable.group({
     amount: ['500.00', [Validators.required, Validators.pattern(AMOUNT_PATTERN)]],
-    description: [''],
+    description: ['', [Validators.maxLength(500)]],
   });
 
   readonly transferForm = this.fb.nonNullable.group({
     destinationAccountId: ['', [Validators.required, Validators.pattern(UUID_PATTERN)]],
     amount: ['', [Validators.required, Validators.pattern(AMOUNT_PATTERN)]],
-    description: [''],
+    description: ['', [Validators.maxLength(500)]],
   });
 
   constructor() {
@@ -584,10 +610,11 @@ export class TransfersComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    const tab = this.route.snapshot.queryParamMap.get('tab');
-    if (tab === 'deposit' || tab === 'transfer') {
-      this.activeTab.set(tab);
-    }
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => {
+        this.activeTab.set(this.resolveAllowedTab(params.get('tab')));
+      });
     this.walletService.listAccounts().subscribe({
       next: (accts) => this.accounts.set(accts),
       error: () => {},
@@ -595,8 +622,21 @@ export class TransfersComponent implements OnInit {
   }
 
   switchTab(tab: TransferTab): void {
+    if ((tab === 'transfer' && !this.canTransfer()) || (tab === 'deposit' && !this.canDeposit())) {
+      return;
+    }
     this.errorState.clear();
     this.activeTab.set(tab);
+  }
+
+  private resolveAllowedTab(requested: string | null): TransferTab {
+    if (requested === 'deposit' && this.canDeposit()) {
+      return 'deposit';
+    }
+    if (requested === 'transfer' && this.canTransfer()) {
+      return 'transfer';
+    }
+    return this.canTransfer() ? 'transfer' : 'deposit';
   }
 
   selectDepositPreset(amount: number): void {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { LedgerStatementEntry } from '../models/wallet.models';
+import { LedgerStatementEntry, PaymentStatus, PaymentSummary } from '../models/wallet.models';
 import {
   build7DayCashflow,
+  computeDailyOutgoingUsed,
   computeTransferPreview,
   formatInrParts,
   parseAmountToCents,
@@ -92,5 +93,50 @@ describe('fee-preview.util', () => {
 
   it('formats INR balance parts preserving 4 decimal precision', () => {
     expect(formatInrParts('12500.5')).toEqual({ whole: '12,500', frac: '5000' });
+  });
+
+  it('computes daily outgoing P2P spend matching backend currency and active status rules', () => {
+    const makePayment = (
+      id: string,
+      status: PaymentStatus,
+      amount: string,
+      overrides: Partial<PaymentSummary> = {}
+    ): PaymentSummary => ({
+      id,
+      externalRef: `EXT-${id}`,
+      paymentType: 'P2P_TRANSFER',
+      sourceAccountId: 'acct-src',
+      destinationAccountId: 'acct-dst',
+      merchantId: null,
+      journalId: null,
+      originalPaymentId: null,
+      amount,
+      feeAmount: '0.0000',
+      currency: 'INR',
+      status,
+      failureReason: null,
+      initiatedBy: 'user-1',
+      createdAt: '2027-01-07T08:00:00Z',
+      updatedAt: '2027-01-07T08:00:00Z',
+      ...overrides,
+    });
+
+    const payments: PaymentSummary[] = [
+      makePayment('1', 'INITIATED', '100.0000'),
+      makePayment('2', 'PENDING', '50.2500'),
+      makePayment('3', 'PROCESSING', '25.5000'),
+      makePayment('4', 'SUCCEEDED', '200.0000'),
+      makePayment('5', 'FAILED', '999.0000'),
+      makePayment('6', 'REVERSED', '500.0000'),
+      makePayment('7', 'REFUNDED', '400.0000'),
+      makePayment('8', 'PARTIALLY_REFUNDED', '300.0000'),
+      makePayment('9', 'SUCCEEDED', '700.0000', { currency: 'USD' }),
+      makePayment('10', 'SUCCEEDED', '600.0000', { initiatedBy: 'user-2' }),
+      makePayment('11', 'SUCCEEDED', '800.0000', { paymentType: 'DEPOSIT' }),
+    ];
+
+    expect(computeDailyOutgoingUsed(payments, 'user-1', 'INR')).toBeCloseTo(375.75, 4);
+    expect(computeDailyOutgoingUsed(payments, undefined, 'INR')).toBe(0);
+    expect(computeDailyOutgoingUsed(payments, 'user-1', undefined)).toBe(0);
   });
 });

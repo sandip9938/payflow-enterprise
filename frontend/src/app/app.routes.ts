@@ -49,7 +49,7 @@ export const APP_ROUTES: Routes = [
   },
   {
     path: 'app/transfers',
-    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT'])],
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT', 'ROLE_ADMIN'])],
     loadComponent: () =>
       import('./features/wallet/transfers/transfers.component').then((m) => m.TransfersComponent),
   },

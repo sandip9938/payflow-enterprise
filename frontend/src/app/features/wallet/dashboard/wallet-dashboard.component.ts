@@ -5,7 +5,7 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { AccountSummary, CashflowDayPoint, LedgerStatementEntry, PaymentSummary } from '../models/wallet.models';
 import { VirtualCardComponent } from '../components/virtual-card.component';
 import { CashflowChartComponent } from '../components/cashflow-chart.component';
-import { build7DayCashflow, formatInrParts } from '../services/fee-preview.util';
+import { build7DayCashflow, computeDailyOutgoingUsed, formatInrParts } from '../services/fee-preview.util';
 import { WalletService } from '../services/wallet.service';
 
 @Component({
@@ -386,17 +386,13 @@ export class WalletDashboardComponent implements OnInit {
 
   readonly recentEntries = computed(() => this.entries().slice(0, 6));
 
-  readonly dailyUsed = computed(() => {
-    const userId = this.authService.currentUser()?.id;
-    return this.recentPayments24h()
-      .filter(
-        (p) =>
-          p.paymentType === 'P2P_TRANSFER' &&
-          p.initiatedBy === userId &&
-          p.status !== 'FAILED'
-      )
-      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-  });
+  readonly dailyUsed = computed(() =>
+    computeDailyOutgoingUsed(
+      this.recentPayments24h(),
+      this.authService.currentUser()?.id,
+      this.primaryAccount()?.currency
+    )
+  );
 
   readonly dailyLimit = computed(() => Number(this.kyc()?.limits.maxDailyTransfer ?? 2000));
   readonly perTxCap = computed(() => Number(this.kyc()?.limits.maxSingleTransaction ?? 1000));

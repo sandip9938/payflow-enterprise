@@ -1,4 +1,11 @@
-import { CashflowDayPoint, LedgerStatementEntry } from '../models/wallet.models';
+import { CashflowDayPoint, LedgerStatementEntry, PaymentStatus, PaymentSummary } from '../models/wallet.models';
+
+export const ACTIVE_DAILY_LIMIT_STATUSES = new Set<PaymentStatus>([
+  'INITIATED',
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+]);
 
 export interface FeePolicyConfig {
   p2pPercent: number;
@@ -176,4 +183,27 @@ export function build7DayCashflow(
   }
 
   return Array.from(buckets.values());
+}
+
+/**
+ * Computes rolling 24h outgoing P2P transfer spend matching backend
+ * PaymentRepository.sumOutgoingTransferAmountSince (same currency and active statuses).
+ */
+export function computeDailyOutgoingUsed(
+  payments: readonly PaymentSummary[],
+  userId: string | undefined,
+  currency: string | undefined
+): number {
+  if (!userId || !currency) {
+    return 0;
+  }
+  return payments
+    .filter(
+      (p) =>
+        p.paymentType === 'P2P_TRANSFER' &&
+        p.initiatedBy === userId &&
+        p.currency === currency &&
+        ACTIVE_DAILY_LIMIT_STATUSES.has(p.status)
+    )
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 }

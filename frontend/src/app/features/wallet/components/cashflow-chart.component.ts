@@ -105,14 +105,18 @@ function buildAreaPath(linePath: string, points: ChartPoint[]): string {
               class="point outflow-point"
             />
             <rect
-              [attr.x]="pt.x - 28"
+              [attr.x]="pt.x - hitWidth() / 2"
               [attr.y]="padTop"
-              width="56"
+              [attr.width]="hitWidth()"
               [attr.height]="viewH - padTop - padBottom"
               fill="transparent"
               class="hit-zone"
+              tabindex="0"
               (mouseenter)="activeIndex.set(idx)"
               (mouseleave)="activeIndex.set(null)"
+              (focus)="activeIndex.set(idx)"
+              (blur)="activeIndex.set(null)"
+              (click)="activeIndex.set(idx)"
             />
           }
         </svg>
@@ -280,6 +284,12 @@ export class CashflowChartComponent {
     const idx = this.activeIndex();
     const items = this.dataSig();
     return idx !== null && items[idx] ? items[idx] : null;
+  });
+
+  readonly hitWidth = computed(() => {
+    const items = this.dataSig();
+    const usableW = VIEW_W - PAD_X - 18;
+    return items.length > 1 ? Math.max(24, usableW / (items.length - 1)) : 56;
   });
 
   private mapPoints(selector: (d: CashflowDayPoint) => number): ChartPoint[] {
