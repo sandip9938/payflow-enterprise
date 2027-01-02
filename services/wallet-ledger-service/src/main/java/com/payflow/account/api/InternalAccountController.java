@@ -48,6 +48,20 @@ public class InternalAccountController {
     }
 
     /**
+     * Provisions a merchant wallet idempotently: returns {@code 201 Created} when newly created
+     * and {@code 200 OK} when returning the existing wallet.
+     */
+    @PostMapping("/merchant")
+    public ResponseEntity<AccountSummaryResponse> provisionMerchantWallet(
+            @Valid @RequestBody ProvisionMerchantWalletRequest request
+    ) {
+        AccountProvisioningResult result = accountService.provisionMerchantWallet(
+                request.merchantId(), request.ownerUserId(), request.currency());
+        HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(AccountSummaryResponse.from(result.account()));
+    }
+
+    /**
      * Retrieves an account by ID for internal orchestration services (e.g., {@code payment-service}).
      */
     @GetMapping("/{accountId}")

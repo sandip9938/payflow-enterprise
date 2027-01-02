@@ -209,4 +209,38 @@ class InternalAccountControllerWebMvcTest {
                 .andExpect(jsonPath("$[0].id").value(accountId.toString()))
                 .andExpect(jsonPath("$[0].ownerUserId").value(ownerId.toString()));
     }
+
+    @Test
+    void provisionsMerchantWalletIdempotentlyWhenAuthenticated() throws Exception {
+        UUID merchantId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        Account account = Account.createMerchant("PFW-M-0123456789ABCDEF", merchantId, ownerId, "INR");
+        ReflectionTestUtils.setField(account, "id", accountId);
+        ReflectionTestUtils.setField(account, "version", 0L);
+
+        when(accountService.provisionMerchantWallet(merchantId, ownerId, "INR"))
+                .thenReturn(new AccountProvisioningResult(account, true))
+                .thenReturn(new AccountProvisioningResult(account, false));
+
+        String body = """
+                {"merchantId":"%s","ownerUserId":"%s","currency":"INR"}
+                """.formatted(merchantId, ownerId);
+
+        mockMvc.perform(post("/internal/v1/accounts/merchant")
+                        .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, TEST_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(accountId.toString()))
+                .andExpect(jsonPath("$.merchantId").value(merchantId.toString()))
+                .andExpect(jsonPath("$.accountType").value("MERCHANT"));
+
+        mockMvc.perform(post("/internal/v1/accounts/merchant")
+                        .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, TEST_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(accountId.toString()));
+    }
 }

@@ -5,6 +5,20 @@ spring:
     default: dev
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
 
 server:
   port: ${SERVER_PORT:8084}
@@ -23,3 +37,17 @@ management:
   info:
     env:
       enabled: false
+
+payflow:
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER:payflow-enterprise}
+  merchant:
+    default-currency: ${DEFAULT_CURRENCY:INR}
+    default-fee-bps: ${DEFAULT_MERCHANT_FEE_BPS:150}
+    api-key-environment-prefix: ${API_KEY_ENV_PREFIX:pf_test_}
+  clients:
+    wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
+    identity-base-url: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}
+    connect-timeout: ${INTERNAL_CLIENT_CONNECT_TIMEOUT:PT2S}
+    read-timeout: ${INTERNAL_CLIENT_READ_TIMEOUT:PT5S}
