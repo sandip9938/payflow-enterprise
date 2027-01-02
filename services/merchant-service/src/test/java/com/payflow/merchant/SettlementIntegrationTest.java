@@ -69,6 +69,8 @@ class SettlementIntegrationTest extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        jdbcTemplate.update("DELETE FROM webhook_deliveries");
+        jdbcTemplate.update("DELETE FROM outbox_events");
         jdbcTemplate.update("DELETE FROM settlement_payouts");
         jdbcTemplate.update("DELETE FROM webhook_endpoints");
         jdbcTemplate.update("DELETE FROM merchant_api_keys");

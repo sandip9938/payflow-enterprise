@@ -47,8 +47,16 @@ payflow:
   fees:
     p2p-percent: ${FEE_P2P_PERCENT:0.00}
     p2p-flat-fee: ${FEE_P2P_FLAT_FEE:0.00}
+  outbox:
+    batch-size: ${OUTBOX_BATCH_SIZE:50}
+    max-attempts: ${OUTBOX_MAX_ATTEMPTS:5}
+    base-backoff: ${OUTBOX_BASE_BACKOFF:PT10S}
+    processing-lease: ${OUTBOX_PROCESSING_LEASE:PT30S}
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:5000}
+    relay-enabled: ${OUTBOX_RELAY_ENABLED:true}
   clients:
     wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
     identity-base-url: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}
+    merchant-base-url: ${MERCHANT_SERVICE_URL:http://127.0.0.1:8084}
     connect-timeout: ${INTERNAL_CLIENT_CONNECT_TIMEOUT:PT2S}
     read-timeout: ${INTERNAL_CLIENT_READ_TIMEOUT:PT5S}

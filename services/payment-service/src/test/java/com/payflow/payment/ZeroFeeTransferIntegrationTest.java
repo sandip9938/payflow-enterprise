@@ -66,6 +66,7 @@ class ZeroFeeTransferIntegrationTest extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        jdbcTemplate.update("DELETE FROM outbox_events");
         jdbcTemplate.update("DELETE FROM idempotency_keys");
         jdbcTemplate.update("DELETE FROM payments");
     }

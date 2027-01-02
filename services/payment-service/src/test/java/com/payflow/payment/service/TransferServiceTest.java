@@ -15,6 +15,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.payflow.common.exception.BusinessRuleException;
 import com.payflow.common.exception.ForbiddenOperationException;
 import com.payflow.common.exception.PayFlowException;
+import com.payflow.outbox.service.OutboxService;
 import com.payflow.payment.api.dto.TransferRequest;
 import com.payflow.payment.config.FeeProperties;
 import com.payflow.payment.domain.Payment;
@@ -62,13 +63,16 @@ class TransferServiceTest {
     @Mock
     private KycLimitsClient kycLimitsClient;
 
+    @Mock
+    private OutboxService outboxService;
+
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
 
     private TransferService serviceWithFee(BigDecimal percent, BigDecimal flat) {
         FeePolicyService feePolicy = new FeePolicyService(new FeeProperties(percent, flat, null));
         return new TransferService(
                 paymentRepository, idempotencyService, feePolicy,
-                walletLedgerClient, kycLimitsClient, objectMapper, new NoOpTransactionManager());
+                walletLedgerClient, kycLimitsClient, outboxService, objectMapper, new NoOpTransactionManager());
     }
 
     @Test

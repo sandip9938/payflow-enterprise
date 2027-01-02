@@ -8,6 +8,7 @@ import com.payflow.common.exception.PayFlowException;
 import com.payflow.common.util.HashUtils;
 import com.payflow.common.util.MoneyUtils;
 import com.payflow.common.web.CorrelationIdFilter;
+import com.payflow.outbox.service.OutboxService;
 import com.payflow.payment.api.dto.TransferRequest;
 import com.payflow.payment.api.dto.TransferResponse;
 import com.payflow.payment.domain.Payment;
@@ -61,6 +62,7 @@ public class TransferService {
     private final FeePolicyService feePolicyService;
     private final WalletLedgerClient walletLedgerClient;
     private final KycLimitsClient kycLimitsClient;
+    private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
 
@@ -70,6 +72,7 @@ public class TransferService {
             FeePolicyService feePolicyService,
             WalletLedgerClient walletLedgerClient,
             KycLimitsClient kycLimitsClient,
+            OutboxService outboxService,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
     ) {
@@ -78,6 +81,7 @@ public class TransferService {
         this.feePolicyService = Objects.requireNonNull(feePolicyService, "feePolicyService must not be null");
         this.walletLedgerClient = Objects.requireNonNull(walletLedgerClient, "walletLedgerClient must not be null");
         this.kycLimitsClient = Objects.requireNonNull(kycLimitsClient, "kycLimitsClient must not be null");
+        this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.transactionTemplate = new TransactionTemplate(
                 Objects.requireNonNull(transactionManager, "transactionManager must not be null"));
@@ -273,6 +277,7 @@ public class TransferService {
                         saved.getCreatedAt()
                 );
                 String json = serializeJson(response);
+                outboxService.enqueue("PAYMENT", saved.getId(), "TRANSFER_COMPLETED", response);
                 idempotencyService.markCompleted(recordId, HttpStatus.CREATED.value(), json);
                 return json;
             }));
