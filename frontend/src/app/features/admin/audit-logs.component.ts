@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { PagedResponse } from '../wallet/models/wallet.models';
 import { AuditLogResponse } from './models/admin.models';
 import { AdminService } from './services/admin.service';
@@ -25,7 +26,7 @@ export function toUtcIso(raw: string): string | undefined {
 @Component({
   selector: 'pf-audit-logs',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -72,7 +73,9 @@ export function toUtcIso(raw: string): string | undefined {
         </div>
       </form>
 
-      @if (logs().length === 0 && !loading()) {
+      @if (loading() && logs().length === 0) {
+        <pf-skeleton variant="table" [rows]="5" label="Loading audit logs" />
+      } @else if (logs().length === 0) {
         <p class="muted empty">No audit log entries match the selected filters.</p>
       } @else {
         <div class="table-wrap">

@@ -8,12 +8,13 @@ import {
   PagedResponse,
 } from '../wallet/models/wallet.models';
 import { WalletService } from '../wallet/services/wallet.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { serializeLedgerToCsv } from './payments.utils';
 
 @Component({
   selector: 'pf-ledger-statement',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -72,7 +73,9 @@ import { serializeLedgerToCsv } from './payments.utils';
         </button>
       </form>
 
-      @if (entries().length === 0 && !loading()) {
+      @if (loading() && entries().length === 0) {
+        <pf-skeleton variant="table" [rows]="5" label="Loading ledger statement" />
+      } @else if (entries().length === 0) {
         <p class="muted empty">No ledger entries match the selected filters.</p>
       } @else {
         <div class="table-wrap">

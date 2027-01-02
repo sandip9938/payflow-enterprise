@@ -3,18 +3,24 @@ import { Router } from '@angular/router';
 import { KycProfile } from '../../core/auth/auth.models';
 import { AuthService } from '../../core/auth/auth.service';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 
 @Component({
   selector: 'pf-profile',
   standalone: true,
+  imports: [SkeletonComponent],
   template: `
     <div class="profile-grid">
       <section class="glass-card card">
         <div class="card-head">
           <div>
             <span class="pill pill-accent mono">SESSION /ME</span>
-            <h2>{{ authService.currentUser()?.fullName || 'Loading…' }}</h2>
-            <p class="muted mono email">{{ authService.currentUser()?.email }}</p>
+            @if (authService.currentUser(); as user) {
+              <h2>{{ user.fullName }}</h2>
+              <p class="muted mono email">{{ user.email }}</p>
+            } @else {
+              <pf-skeleton variant="card" label="Loading user profile" />
+            }
           </div>
           <span class="pill pill-success mono">{{ authService.currentUser()?.status || 'ACTIVE' }}</span>
         </div>

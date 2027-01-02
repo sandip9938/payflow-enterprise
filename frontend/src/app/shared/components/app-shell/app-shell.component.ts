@@ -118,34 +118,42 @@ interface NavLinkItem {
   `,
   styles: `
     .shell {
-      max-width: 1280px;
+      max-width: 1360px;
       margin: 0 auto;
-      padding: 1rem 1.25rem 3rem;
+      padding:
+        max(0.85rem, env(safe-area-inset-top))
+        max(clamp(0.75rem, 2.2vw, 1.5rem), env(safe-area-inset-right))
+        max(3rem, env(safe-area-inset-bottom))
+        max(clamp(0.75rem, 2.2vw, 1.5rem), env(safe-area-inset-left));
     }
     .navbar {
       position: sticky;
-      top: 0.85rem;
+      top: max(0.65rem, env(safe-area-inset-top));
       z-index: 200;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 1rem;
-      padding: 0.65rem 0.95rem;
+      gap: clamp(0.45rem, 1.5vw, 1rem);
+      padding: 0.55rem clamp(0.6rem, 1.6vw, 0.95rem);
       border-radius: var(--radius-pill);
-      margin-bottom: 1.5rem;
+      margin-bottom: clamp(1rem, 2vw, 1.5rem);
+      min-width: 0;
     }
     .nav-left,
     .nav-right {
       display: flex;
       align-items: center;
-      gap: 0.65rem;
+      gap: clamp(0.35rem, 1.2vw, 0.65rem);
+      min-width: 0;
     }
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.45rem;
       font-weight: 700;
       letter-spacing: -0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .brand-mark {
       display: inline-flex;
@@ -158,20 +166,23 @@ interface NavLinkItem {
       font-weight: 800;
       background: var(--accent-gradient);
       color: var(--accent-contrast);
+      flex-shrink: 0;
     }
     .mode-switch {
       display: inline-flex;
-      padding: 0.18rem;
+      padding: 0.16rem;
       border-radius: var(--radius-pill);
       background: var(--bg-input);
       border: 1px solid var(--glass-border);
+      flex-shrink: 0;
     }
     .mode-pill {
-      padding: 0.28rem 0.72rem;
+      padding: 0.28rem 0.68rem;
       border-radius: var(--radius-pill);
-      font-size: 0.76rem;
+      font-size: 0.75rem;
       font-weight: 600;
       color: var(--text-secondary);
+      white-space: nowrap;
       transition: background-color 180ms ease, color 180ms ease;
     }
     .mode-pill.active {
@@ -189,6 +200,8 @@ interface NavLinkItem {
       color: var(--text-secondary);
       font-size: 0.78rem;
       cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .cmd-btn kbd {
       font-size: 0.68rem;
@@ -200,11 +213,16 @@ interface NavLinkItem {
       padding: 0.36rem 0.72rem;
       border-radius: var(--radius-pill);
       font-size: 0.76rem;
+      white-space: nowrap;
+    }
+    .role-pill {
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .workspace-grid {
       display: grid;
       grid-template-columns: 240px minmax(0, 1fr);
-      gap: 1.25rem;
+      gap: clamp(1rem, 2vw, 1.35rem);
       align-items: start;
     }
     .sidebar {
@@ -255,23 +273,66 @@ interface NavLinkItem {
         display: flex;
         gap: 0.45rem;
         overflow-x: auto;
-        padding-bottom: 0.85rem;
+        padding: 0.1rem 0.1rem 0.85rem;
+        margin-bottom: 0.35rem;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        -webkit-overflow-scrolling: touch;
+        mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
+        -webkit-mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
+      }
+      .mobile-tabs::-webkit-scrollbar {
+        display: none;
       }
       .mobile-tab {
         flex-shrink: 0;
-        padding: 0.4rem 0.78rem;
+        display: inline-flex;
+        align-items: center;
+        min-height: 40px;
+        padding: 0.4rem 0.88rem;
         border-radius: var(--radius-pill);
         border: 1px solid var(--glass-border);
         background: var(--bg-surface);
         font-size: 0.8rem;
+        font-weight: 500;
         color: var(--text-secondary);
+        white-space: nowrap;
       }
       .mobile-tab.active {
         background: var(--accent-soft);
+        border-color: rgba(99, 102, 241, 0.35);
         color: var(--text-primary);
+        font-weight: 600;
       }
       .docs-link,
       .cmd-btn span {
+        display: none;
+      }
+    }
+    @media (max-width: 640px) {
+      .brand-name {
+        display: none;
+      }
+      .mode-pill {
+        padding: 0.28rem 0.56rem;
+        font-size: 0.72rem;
+      }
+      .cmd-btn {
+        min-width: 40px;
+        min-height: 40px;
+        justify-content: center;
+        padding: 0.35rem 0.5rem;
+      }
+      .mobile-tab {
+        min-height: 44px;
+      }
+      .role-pill {
+        font-size: 0.64rem;
+        padding: 0.18rem 0.48rem;
+      }
+    }
+    @media (max-width: 440px) {
+      .role-pill {
         display: none;
       }
     }

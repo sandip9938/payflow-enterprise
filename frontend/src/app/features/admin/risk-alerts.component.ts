@@ -1,6 +1,7 @@
 import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../core/ui/toast.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { PagedResponse } from '../wallet/models/wallet.models';
 import { RiskAlertResponse, RiskAlertStatus, RiskSeverity } from './models/admin.models';
 import { AdminService } from './services/admin.service';
@@ -8,7 +9,7 @@ import { AdminService } from './services/admin.service';
 @Component({
   selector: 'pf-risk-alerts',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, SkeletonComponent],
   template: `
     <section class="glass-card card">
       <div class="card-head">
@@ -56,7 +57,9 @@ import { AdminService } from './services/admin.service';
         </button>
       </form>
 
-      @if (alerts().length === 0 && !loading()) {
+      @if (loading() && alerts().length === 0) {
+        <pf-skeleton variant="table" [rows]="4" label="Loading risk alerts" />
+      } @else if (alerts().length === 0) {
         <p class="muted empty">No risk alerts match the current filter.</p>
       } @else {
         <div class="table-wrap">

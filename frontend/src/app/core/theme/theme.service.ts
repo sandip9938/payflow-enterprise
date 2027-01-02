@@ -44,6 +44,10 @@ export class ThemeService {
   private applyTheme(theme: PayFlowTheme): void {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme', theme);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', theme === 'light' ? '#f4f7fb' : '#070a12');
+      }
     }
   }
 }

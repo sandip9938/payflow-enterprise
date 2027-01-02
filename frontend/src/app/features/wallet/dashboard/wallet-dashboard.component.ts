@@ -2,6 +2,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { KycProfile } from '../../../core/auth/auth.models';
 import { AuthService } from '../../../core/auth/auth.service';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 import { AccountSummary, CashflowDayPoint, LedgerStatementEntry, PaymentSummary } from '../models/wallet.models';
 import { VirtualCardComponent } from '../components/virtual-card.component';
 import { CashflowChartComponent } from '../components/cashflow-chart.component';
@@ -11,7 +12,7 @@ import { WalletService } from '../services/wallet.service';
 @Component({
   selector: 'pf-wallet-dashboard',
   standalone: true,
-  imports: [RouterLink, VirtualCardComponent, CashflowChartComponent],
+  imports: [RouterLink, VirtualCardComponent, CashflowChartComponent, SkeletonComponent],
   template: `
     <div class="dash">
       <section class="top-grid">
@@ -36,16 +37,20 @@ import { WalletService } from '../services/wallet.service';
           </div>
 
           <p class="balance-label muted">Available Wallet Balance ({{ primaryAccount()?.currency || 'INR' }})</p>
-          <div class="balance-figure mono">
-            <span class="currency">₹</span>{{ balanceParts().whole }}<span class="frac">.{{ balanceParts().frac }}</span>
-          </div>
+          @if (loading() && !primaryAccount()) {
+            <pf-skeleton variant="card" label="Loading wallet balance" />
+          } @else {
+            <div class="balance-figure mono">
+              <span class="currency">₹</span>{{ balanceParts().whole }}<span class="frac">.{{ balanceParts().frac }}</span>
+            </div>
 
-          <p class="acct-meta mono subtle">
-            {{ primaryAccount()?.accountNumber || 'Provisioning wallet…' }}
-            @if (accounts().length > 1) {
-              <span> · {{ accounts().length }} accounts</span>
-            }
-          </p>
+            <p class="acct-meta mono subtle">
+              {{ primaryAccount()?.accountNumber || 'Provisioning wallet…' }}
+              @if (accounts().length > 1) {
+                <span> · {{ accounts().length }} accounts</span>
+              }
+            </p>
+          }
 
           <div class="quick-actions">
             <a routerLink="/app/transfers" [queryParams]="{ tab: 'transfer' }" class="qa-tile">
@@ -118,7 +123,9 @@ import { WalletService } from '../services/wallet.service';
           <a routerLink="/app/wallets" class="btn btn-ghost small-btn">Full Statement →</a>
         </div>
 
-        @if (recentEntries().length === 0) {
+        @if (loading() && recentEntries().length === 0) {
+          <pf-skeleton variant="table" [rows]="4" label="Loading recent ledger activity" />
+        } @else if (recentEntries().length === 0) {
           <p class="muted empty">No ledger entries yet. Use Top-Up to fund your wallet.</p>
         } @else {
           <div class="tx-list">

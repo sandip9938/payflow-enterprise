@@ -52,6 +52,13 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  --scrollbar-track: rgba(15, 23, 42, 0.28);
+  --scrollbar-thumb: rgba(129, 140, 248, 0.34);
+  --scrollbar-thumb-hover: rgba(129, 140, 248, 0.56);
+
+  --skeleton-base: rgba(148, 163, 184, 0.11);
+  --skeleton-highlight: rgba(199, 210, 254, 0.22);
+
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
@@ -102,4 +109,11 @@
   --status-info-bg: rgba(14, 165, 233, 0.1);
   --status-info-fg: #0369a1;
   --status-info-border: rgba(14, 165, 233, 0.3);
+
+  --scrollbar-track: rgba(15, 23, 42, 0.05);
+  --scrollbar-thumb: rgba(79, 70, 229, 0.26);
+  --scrollbar-thumb-hover: rgba(79, 70, 229, 0.46);
+
+  --skeleton-base: rgba(15, 23, 42, 0.07);
+  --skeleton-highlight: rgba(255, 255, 255, 0.65);
 }
