@@ -9,6 +9,7 @@ import {
   LedgerDirection,
   LedgerStatementEntry,
   PagedResponse,
+  PaymentStatus,
   PaymentSummary,
   PaymentType,
   TransferRequest,
@@ -25,6 +26,7 @@ export interface LedgerQueryParams {
 
 export interface PaymentQueryParams {
   accountId?: string;
+  status?: PaymentStatus;
   paymentType?: PaymentType;
   from?: string;
   to?: string;
@@ -60,6 +62,7 @@ export class WalletService {
   listPayments(query: PaymentQueryParams = {}): Observable<PagedResponse<PaymentSummary>> {
     let params = new HttpParams();
     if (query.accountId) params = params.set('accountId', query.accountId);
+    if (query.status) params = params.set('status', query.status);
     if (query.paymentType) params = params.set('paymentType', query.paymentType);
     if (query.from) params = params.set('from', query.from);
     if (query.to) params = params.set('to', query.to);
@@ -69,6 +72,12 @@ export class WalletService {
     return this.http.get<PagedResponse<PaymentSummary>>(
       `${API_CONFIG.baseUrl}/api/v1/payments`,
       { params }
+    );
+  }
+
+  getPayment(paymentId: string): Observable<PaymentSummary> {
+    return this.http.get<PaymentSummary>(
+      `${API_CONFIG.baseUrl}/api/v1/payments/${encodeURIComponent(paymentId)}`
     );
   }
 
