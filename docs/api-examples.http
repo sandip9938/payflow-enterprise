@@ -1,0 +1,240 @@
+### PayFlow Enterprise — REST API Examples (via API Gateway http://localhost:8080)
+### Replace placeholder IDs and tokens with values returned from prior calls.
+
+@gateway = http://localhost:8080
+@token = REPLACE_WITH_JWT_ACCESS_TOKEN
+@adminToken = REPLACE_WITH_ADMIN_JWT
+@merchantToken = REPLACE_WITH_MERCHANT_JWT
+@merchantApiKey = pf_test_REPLACE_WITH_API_KEY
+@accountId = 00000000-0000-0000-0000-000000000001
+@destAccountId = 00000000-0000-0000-0000-000000000002
+@paymentId = 00000000-0000-0000-0000-000000000003
+@kycProfileId = 00000000-0000-0000-0000-000000000004
+@settlementId = 00000000-0000-0000-0000-000000000005
+@alertId = 00000000-0000-0000-0000-000000000006
+@apiKeyId = 00000000-0000-0000-0000-000000000007
+
+### 1. Health Probes
+GET {{gateway}}/actuator/health
+GET http://localhost:8081/swagger-ui.html
+GET http://localhost:8082/swagger-ui.html
+GET http://localhost:8083/swagger-ui.html
+GET http://localhost:8084/swagger-ui.html
+
+### 2. Auth — Register & Login
+POST {{gateway}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@payflow.dev",
+  "password": "StrongPassword!123",
+  "fullName": "Alice Tester"
+}
+
+###
+POST {{gateway}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@payflow.dev",
+  "password": "StrongPassword!123"
+}
+
+### 3. Auth — Refresh & Logout
+POST {{gateway}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "REPLACE_WITH_REFRESH_TOKEN"
+}
+
+###
+POST {{gateway}}/api/v1/auth/logout
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "refreshToken": "REPLACE_WITH_REFRESH_TOKEN"
+}
+
+### 4. KYC — Submit, View & Admin Decision
+POST {{gateway}}/api/v1/kyc/submissions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "documentType": "PASSPORT",
+  "documentNumber": "P1234567"
+}
+
+###
+GET {{gateway}}/api/v1/kyc/me
+Authorization: Bearer {{token}}
+
+###
+PATCH {{gateway}}/api/v1/admin/kyc/{{kycProfileId}}/decision
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "decision": "APPROVED",
+  "tier": "TIER_1"
+}
+
+### 5. Accounts & Ledger Statements
+GET {{gateway}}/api/v1/accounts
+Authorization: Bearer {{token}}
+
+###
+GET {{gateway}}/api/v1/accounts/{{accountId}}
+Authorization: Bearer {{token}}
+
+###
+GET {{gateway}}/api/v1/accounts/{{accountId}}/ledger?page=0&size=20
+Authorization: Bearer {{token}}
+
+###
+PATCH {{gateway}}/api/v1/admin/accounts/{{accountId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "FROZEN",
+  "reason": "Temporary compliance review"
+}
+
+### 6. Payments — Deposit, P2P Transfer, History & Refund
+POST {{gateway}}/api/v1/payments/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: dep-example-0001
+Content-Type: application/json
+
+{
+  "accountId": "{{accountId}}",
+  "amount": 1000.00,
+  "currency": "INR",
+  "description": "Initial wallet top-up"
+}
+
+###
+POST {{gateway}}/api/v1/transfers
+Authorization: Bearer {{token}}
+Idempotency-Key: trf-example-0001
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountId}}",
+  "destinationAccountId": "{{destAccountId}}",
+  "amount": 100.00,
+  "currency": "INR",
+  "description": "Dinner split"
+}
+
+###
+GET {{gateway}}/api/v1/payments?page=0&size=20
+Authorization: Bearer {{token}}
+
+###
+POST {{gateway}}/api/v1/payments/{{paymentId}}/refunds
+Authorization: Bearer {{merchantToken}}
+Idempotency-Key: ref-example-0001
+Content-Type: application/json
+
+{
+  "amount": 50.00,
+  "reason": "Partial order refund"
+}
+
+### 7. Merchant Onboarding, API Keys & S2S Checkout
+POST {{gateway}}/api/v1/merchants
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "businessName": "PayFlow Coffee",
+  "businessCategory": "FOOD",
+  "defaultCurrency": "INR"
+}
+
+###
+POST {{gateway}}/api/v1/merchants/me/api-keys
+Authorization: Bearer {{merchantToken}}
+Content-Type: application/json
+
+{
+  "label": "Checkout backend key"
+}
+
+###
+DELETE {{gateway}}/api/v1/merchants/me/api-keys/{{apiKeyId}}
+Authorization: Bearer {{merchantToken}}
+
+###
+POST {{gateway}}/api/v1/merchant-payments
+X-API-Key: {{merchantApiKey}}
+Idempotency-Key: mrc-pay-example-0001
+Content-Type: application/json
+
+{
+  "customerAccountId": "{{accountId}}",
+  "amount": 250.00,
+  "currency": "INR",
+  "description": "Espresso order"
+}
+
+### 8. Webhooks & Settlements
+POST {{gateway}}/api/v1/merchants/me/webhooks
+Authorization: Bearer {{merchantToken}}
+Content-Type: application/json
+
+{
+  "url": "https://merchant.example/webhook",
+  "events": ["PAYMENT_SUCCEEDED", "REFUND_SUCCEEDED", "SETTLEMENT_PAID"]
+}
+
+###
+GET {{gateway}}/api/v1/merchants/me/webhooks
+Authorization: Bearer {{merchantToken}}
+
+###
+POST {{gateway}}/api/v1/merchants/me/settlements
+Authorization: Bearer {{merchantToken}}
+Idempotency-Key: stl-example-0001
+Content-Type: application/json
+
+{
+  "amount": 100.00,
+  "currency": "INR",
+  "bankReference": "HDFC-00012345"
+}
+
+###
+PATCH {{gateway}}/api/v1/admin/settlements/{{settlementId}}/decision
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "decision": "APPROVED"
+}
+
+### 9. Risk Alerts, Reconciliation & Immutable Audit Logs
+GET {{gateway}}/api/v1/admin/risk-alerts?status=OPEN&page=0&size=20
+Authorization: Bearer {{adminToken}}
+
+###
+PATCH {{gateway}}/api/v1/admin/risk-alerts/{{alertId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "RESOLVED_SAFE",
+  "note": "Verified legitimate customer activity"
+}
+
+###
+GET {{gateway}}/api/v1/admin/reconciliation/run
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{gateway}}/api/v1/admin/audit-logs?page=0&size=20
+Authorization: Bearer {{adminToken}}

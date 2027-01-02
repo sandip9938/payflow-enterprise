@@ -35,6 +35,22 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void reconciliationRoutePointsToWalletLedgerServiceNotPaymentService() {
+        var routesById = routeLocator.getRoutes()
+                .collectMap(route -> route.getId(), route -> route)
+                .block();
+
+        assertThat(routesById).isNotNull();
+        var walletRoute = routesById.get("wallet-ledger-accounts");
+        var opsRoute = routesById.get("ops-risk-audit");
+
+        assertThat(walletRoute.getUri().toString()).contains(":8082");
+        assertThat(walletRoute.getPredicate().toString()).contains("/api/v1/admin/reconciliation/**");
+        assertThat(opsRoute.getUri().toString()).contains(":8083");
+        assertThat(opsRoute.getPredicate().toString()).doesNotContain("/api/v1/admin/reconciliation/**");
+    }
+
+    @Test
     void actuatorHealthReturnsUp() {
         webTestClient.get()
                 .uri("/actuator/health")
