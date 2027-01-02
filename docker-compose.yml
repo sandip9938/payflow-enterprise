@@ -80,6 +80,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: 8083
+      DB_URL: jdbc:postgresql://postgres:5432/${PAYMENT_DB:-payflow_payment}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-payflow_dev_secret}
 
   merchant-service:
     build:
