@@ -25,7 +25,8 @@ class MerchantInternalClientsTest {
     private static final String TOKEN = "test-internal-token";
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final InternalClientProperties props = new InternalClientProperties(
-            "http://wallet-ledger/", "http://identity/", TOKEN, Duration.ofSeconds(2), Duration.ofSeconds(5));
+            "http://wallet-ledger/", "http://identity/", "http://payment/",
+            TOKEN, Duration.ofSeconds(2), Duration.ofSeconds(5));
 
     @Test
     void walletClientProvisionsMerchantWalletAndTranslatesErrors() {

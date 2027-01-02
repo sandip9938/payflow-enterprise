@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record InternalClientProperties(
         String walletLedgerBaseUrl,
         String identityBaseUrl,
+        String paymentBaseUrl,
         String internalServiceToken,
         Duration connectTimeout,
         Duration readTimeout
@@ -18,6 +19,9 @@ public record InternalClientProperties(
         }
         if (identityBaseUrl == null || identityBaseUrl.isBlank()) {
             throw new IllegalArgumentException("payflow.clients.identity-base-url must not be blank");
+        }
+        if (paymentBaseUrl == null || paymentBaseUrl.isBlank()) {
+            throw new IllegalArgumentException("payflow.clients.payment-base-url must not be blank");
         }
         if (internalServiceToken == null || internalServiceToken.isBlank()) {
             throw new IllegalArgumentException("payflow.clients.internal-service-token must not be blank");

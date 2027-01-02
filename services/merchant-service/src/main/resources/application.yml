@@ -49,5 +49,6 @@ payflow:
   clients:
     wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL:http://127.0.0.1:8082}
     identity-base-url: ${IDENTITY_SERVICE_URL:http://127.0.0.1:8081}
+    payment-base-url: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}
     connect-timeout: ${INTERNAL_CLIENT_CONNECT_TIMEOUT:PT2S}
     read-timeout: ${INTERNAL_CLIENT_READ_TIMEOUT:PT5S}
