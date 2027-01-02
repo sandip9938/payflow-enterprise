@@ -21,6 +21,7 @@ import com.payflow.payment.integration.WalletLedgerClient.JournalPostingPayload;
 import com.payflow.payment.integration.WalletLedgerClient.JournalPostingResponse;
 import com.payflow.payment.repository.PaymentRepository;
 import com.payflow.payment.security.RoleName;
+import com.payflow.risk.service.RiskEvaluationService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -62,6 +63,7 @@ public class TransferService {
     private final FeePolicyService feePolicyService;
     private final WalletLedgerClient walletLedgerClient;
     private final KycLimitsClient kycLimitsClient;
+    private final RiskEvaluationService riskEvaluationService;
     private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
@@ -72,6 +74,7 @@ public class TransferService {
             FeePolicyService feePolicyService,
             WalletLedgerClient walletLedgerClient,
             KycLimitsClient kycLimitsClient,
+            RiskEvaluationService riskEvaluationService,
             OutboxService outboxService,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
@@ -81,6 +84,8 @@ public class TransferService {
         this.feePolicyService = Objects.requireNonNull(feePolicyService, "feePolicyService must not be null");
         this.walletLedgerClient = Objects.requireNonNull(walletLedgerClient, "walletLedgerClient must not be null");
         this.kycLimitsClient = Objects.requireNonNull(kycLimitsClient, "kycLimitsClient must not be null");
+        this.riskEvaluationService = Objects.requireNonNull(
+                riskEvaluationService, "riskEvaluationService must not be null");
         this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.transactionTemplate = new TransactionTemplate(
@@ -191,6 +196,9 @@ public class TransferService {
                         "Transfer amount exceeds your current KYC tier single-transaction limit."
                 );
             }
+
+            riskEvaluationService.evaluatePreTransfer(
+                    kycSubjectUserId, source.id(), ledgerAmount, currency, limits);
 
             BigDecimal ledgerFee = feePolicyService.calculateP2pFee(transferScaleAmount);
             BigDecimal totalDebit = MoneyUtils.normalize(ledgerAmount.add(ledgerFee));

@@ -28,6 +28,7 @@ import com.payflow.payment.integration.WalletLedgerClient.JournalPostingPayload;
 import com.payflow.payment.integration.WalletLedgerClient.JournalPostingResponse;
 import com.payflow.payment.repository.PaymentRepository;
 import com.payflow.payment.security.RoleName;
+import com.payflow.risk.service.RiskEvaluationService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -64,6 +65,9 @@ class TransferServiceTest {
     private KycLimitsClient kycLimitsClient;
 
     @Mock
+    private RiskEvaluationService riskEvaluationService;
+
+    @Mock
     private OutboxService outboxService;
 
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -72,7 +76,8 @@ class TransferServiceTest {
         FeePolicyService feePolicy = new FeePolicyService(new FeeProperties(percent, flat, null));
         return new TransferService(
                 paymentRepository, idempotencyService, feePolicy,
-                walletLedgerClient, kycLimitsClient, outboxService, objectMapper, new NoOpTransactionManager());
+                walletLedgerClient, kycLimitsClient, riskEvaluationService, outboxService,
+                objectMapper, new NoOpTransactionManager());
     }
 
     @Test
