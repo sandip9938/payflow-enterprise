@@ -67,13 +67,8 @@ export const APP_ROUTES: Routes = [
   {
     path: 'app/admin',
     canActivate: [roleGuard(['ROLE_ADMIN', 'ROLE_AUDITOR'])],
-    data: {
-      badge: 'OPS & COMPLIANCE',
-      title: 'Admin Operations Center',
-      description: 'Review KYC submissions, freeze/unfreeze accounts, resolve risk alerts, query audit logs, and run reconciliation.',
-    },
     loadComponent: () =>
-      import('./features/workspace/placeholder-view.component').then((m) => m.PlaceholderViewComponent),
+      import('./features/admin/admin-ops.component').then((m) => m.AdminOpsComponent),
   },
   { path: '**', redirectTo: '' },
 ];
