@@ -5,7 +5,7 @@ export const APP_ROUTES: Routes = [
   {
     path: '',
     loadComponent: () =>
-      import('./features/website/landing.component').then((m) => m.LandingComponent),
+      import('./features/landing/landing.component').then((m) => m.LandingComponent),
   },
   {
     path: 'auth/login',
