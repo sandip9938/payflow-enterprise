@@ -5,9 +5,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.payflow.account.config.InternalWebMvcConfig;
 import com.payflow.account.domain.Account;
 import com.payflow.account.service.AccountProvisioningResult;
 import com.payflow.account.service.AccountService;
@@ -30,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @WebMvcTest(InternalAccountController.class)
 @ContextConfiguration(classes = {
         InternalAccountController.class,
+        InternalWebMvcConfig.class,
         GlobalExceptionHandler.class,
         CorrelationIdFilter.class,
         InternalAccountControllerWebMvcTest.TestSecurityConfig.class
@@ -97,11 +100,14 @@ class InternalAccountControllerWebMvcTest {
                 """.formatted(UUID.randomUUID());
 
         mockMvc.perform(post("/internal/v1/accounts/personal")
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-missing-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.errorCode").value("INTERNAL_UNAUTHORIZED"));
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-missing-token"))
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_UNAUTHORIZED"))
+                .andExpect(jsonPath("$.correlationId").value("corr-missing-token"));
 
         mockMvc.perform(post("/internal/v1/accounts/personal")
                         .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, "wrong-token")
@@ -115,7 +121,40 @@ class InternalAccountControllerWebMvcTest {
     }
 
     @Test
-    void rejectsInvalidCurrencyWithBadRequest() throws Exception {
+    void rejectsMissingTokenWithMalformedJsonBeforeBodyParsing() throws Exception {
+        mockMvc.perform(post("/internal/v1/accounts/personal")
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-malformed-unauth")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-malformed-unauth"))
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_UNAUTHORIZED"))
+                .andExpect(jsonPath("$.correlationId").value("corr-malformed-unauth"));
+
+        verifyNoInteractions(accountService);
+    }
+
+    @Test
+    void rejectsInvalidTokenWithInvalidDtoBeforeValidation() throws Exception {
+        mockMvc.perform(post("/internal/v1/accounts/personal")
+                        .header(InternalServiceTokenVerifier.INTERNAL_TOKEN_HEADER, "wrong-token")
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-invalid-dto-unauth")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"ownerUserId":null,"currency":"inr"}
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, "corr-invalid-dto-unauth"))
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_UNAUTHORIZED"))
+                .andExpect(jsonPath("$.correlationId").value("corr-invalid-dto-unauth"));
+
+        verifyNoInteractions(accountService);
+    }
+
+    @Test
+    void rejectsInvalidCurrencyWithBadRequestWhenAuthenticated() throws Exception {
         String body = """
                 {"ownerUserId":"%s","currency":"inr"}
                 """.formatted(UUID.randomUUID());
