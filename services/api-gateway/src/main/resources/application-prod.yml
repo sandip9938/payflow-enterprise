@@ -13,7 +13,7 @@ spring:
         - id: wallet-ledger-accounts
           uri: ${WALLET_LEDGER_SERVICE_URL}
           predicates:
-            - Path=/api/v1/accounts/**,/api/v1/admin/accounts/**
+            - Path=/api/v1/accounts/**,/api/v1/admin/accounts/**,/api/v1/admin/reconciliation/**
         - id: payment-core
           uri: ${PAYMENT_SERVICE_URL}
           predicates:
@@ -25,7 +25,7 @@ spring:
         - id: ops-risk-audit
           uri: ${PAYMENT_SERVICE_URL}
           predicates:
-            - Path=/api/v1/admin/risk-alerts/**,/api/v1/admin/reconciliation/**,/api/v1/admin/audit-logs/**
+            - Path=/api/v1/admin/risk-alerts/**,/api/v1/admin/audit-logs/**
 
 server:
   error:

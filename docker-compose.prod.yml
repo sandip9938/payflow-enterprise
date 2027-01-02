@@ -1,0 +1,194 @@
+# Production Docker Compose stack for Oracle Cloud Always Free (or any single Linux VM)
+# Only Caddy exposes ports 80 and 443 publicly. Postgres and microservices stay internal.
+# Usage:
+#   cp .env.prod.example .env.prod
+#   # Edit .env.prod with strong generated secrets and your real domain
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: payflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-payflow_identity}
+      POSTGRES_USER: ${POSTGRES_USER:-payflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - payflow_postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-payflow} -d $${POSTGRES_DB:-payflow_identity}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  identity-kyc-service:
+    build:
+      context: .
+      dockerfile: services/identity-kyc-service/Dockerfile
+    container_name: payflow-identity-kyc-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payflow_identity}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ISSUER: ${JWT_ISSUER:-payflow-enterprise}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+
+  wallet-ledger-service:
+    build:
+      context: .
+      dockerfile: services/wallet-ledger-service/Dockerfile
+    container_name: payflow-wallet-ledger-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8082
+      DB_URL: jdbc:postgresql://postgres:5432/${LEDGER_DB:-payflow_ledger}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ISSUER: ${JWT_ISSUER:-payflow-enterprise}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    container_name: payflow-payment-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8083
+      DB_URL: jdbc:postgresql://postgres:5432/${PAYMENT_DB:-payflow_payment}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ISSUER: ${JWT_ISSUER:-payflow-enterprise}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      MERCHANT_SERVICE_URL: http://merchant-service:8084
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+
+  merchant-service:
+    build:
+      context: .
+      dockerfile: services/merchant-service/Dockerfile
+    container_name: payflow-merchant-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8084
+      DB_URL: jdbc:postgresql://postgres:5432/${MERCHANT_DB:-payflow_merchant}
+      DB_USERNAME: ${POSTGRES_USER:-payflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ISSUER: ${JWT_ISSUER:-payflow-enterprise}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      API_KEY_ENV_PREFIX: ${API_KEY_ENV_PREFIX:-pf_live_}
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+
+  notification-webhook-service:
+    build:
+      context: .
+      dockerfile: services/notification-webhook-service/Dockerfile
+    container_name: payflow-notification-webhook-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8085
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=65.0"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: payflow-api-gateway
+    restart: unless-stopped
+    depends_on:
+      identity-kyc-service:
+        condition: service_healthy
+      wallet-ledger-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      merchant-service:
+        condition: service_healthy
+      notification-webhook-service:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8080
+      CORS_ALLOWED_ORIGINS: https://${DOMAIN:?DOMAIN is required}
+      IDENTITY_SERVICE_URL: http://identity-kyc-service:8081
+      WALLET_LEDGER_SERVICE_URL: http://wallet-ledger-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      MERCHANT_SERVICE_URL: http://merchant-service:8084
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: payflow-frontend
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: payflow-caddy
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - payflow_caddy_data:/data
+      - payflow_caddy_config:/config
+
+volumes:
+  payflow_postgres_data:
+    name: payflow_postgres_data
+  payflow_caddy_data:
+    name: payflow_caddy_data
+  payflow_caddy_config:
+    name: payflow_caddy_config

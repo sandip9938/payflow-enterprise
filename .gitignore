@@ -35,6 +35,7 @@ out/
 logs/
 .env
 .env.local
+.env.prod
 .env.*.local
 
 # OS
