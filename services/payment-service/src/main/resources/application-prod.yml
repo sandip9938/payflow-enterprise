@@ -31,3 +31,13 @@ logging:
   level:
     root: INFO
     com.payflow: INFO
+
+payflow:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+      issuer: ${JWT_ISSUER:payflow-enterprise}
+  clients:
+    wallet-ledger-base-url: ${WALLET_LEDGER_SERVICE_URL}
+    identity-base-url: ${IDENTITY_SERVICE_URL}
+    internal-service-token: ${INTERNAL_SERVICE_TOKEN}
