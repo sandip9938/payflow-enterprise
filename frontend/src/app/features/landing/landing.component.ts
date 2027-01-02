@@ -17,7 +17,7 @@ type GatewayHealthState = 'checking' | 'up' | 'offline';
     <div class="landing-page">
       <section class="hero glass-card">
         <div class="hero-copy">
-          <span class="pill pill-accent mono">PAYFLOW ENTERPRISE · v1.0</span>
+          <span class="pill pill-accent mono">PAYFLOW ENTERPRISE · v1.1.0</span>
           <h1 class="gradient-title">Money moves once. Ledgers stay forever.</h1>
           <p class="subtitle muted">
             An enterprise-grade digital wallet, double-entry ledger, and merchant payment platform
