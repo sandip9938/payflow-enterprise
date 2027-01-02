@@ -17,6 +17,13 @@ import { MerchantService } from './services/merchant.service';
     <div class="mrc-wrap">
       @if (loading()) {
         <section class="glass-card loading-card muted mono">Loading merchant workspace…</section>
+      } @else if (loadError()) {
+        <section class="glass-card error-card" role="alert">
+          <span class="pill pill-error mono">SERVICE UNAVAILABLE</span>
+          <h3>Unable to load merchant profile</h3>
+          <p class="muted">A temporary error occurred while contacting <code class="mono">merchant-service</code>. Please try again.</p>
+          <button type="button" class="btn btn-primary" (click)="loadMerchant()">Retry</button>
+        </section>
       } @else {
         @if (merchant(); as m) {
         <section class="glass-card header-bar">
@@ -85,6 +92,21 @@ import { MerchantService } from './services/merchant.service';
       text-align: center;
       font-size: 0.86rem;
     }
+    .error-card {
+      padding: 2rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.7rem;
+    }
+    .error-card h3 {
+      margin: 0;
+      font-size: 1.2rem;
+    }
+    .error-card p {
+      margin: 0;
+      font-size: 0.9rem;
+    }
     .header-bar {
       display: flex;
       flex-wrap: wrap;
@@ -137,6 +159,7 @@ export class MerchantShellComponent implements OnInit {
   private readonly authService = inject(AuthService);
 
   readonly loading = signal(true);
+  readonly loadError = signal(false);
   readonly merchant = signal<MerchantResponse | null>(null);
   readonly merchantWallet = signal<AccountSummary | null>(null);
 
@@ -147,6 +170,12 @@ export class MerchantShellComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.loadMerchant();
+  }
+
+  loadMerchant(): void {
+    this.loading.set(true);
+    this.loadError.set(false);
     this.merchantService.getMyMerchant().subscribe({
       next: (m) => {
         this.merchant.set(m);
@@ -157,6 +186,8 @@ export class MerchantShellComponent implements OnInit {
         this.loading.set(false);
         if (err instanceof HttpErrorResponse && err.status === 404) {
           this.merchant.set(null);
+        } else {
+          this.loadError.set(true);
         }
       },
     });

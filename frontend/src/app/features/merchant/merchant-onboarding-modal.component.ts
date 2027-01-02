@@ -120,7 +120,7 @@ export class MerchantOnboardingModalComponent {
   readonly submitting = signal(false);
 
   readonly form = this.fb.nonNullable.group({
-    businessName: ['', [Validators.required, Validators.maxLength(150)]],
+    businessName: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(150)]],
     businessCategory: ['RETAIL', [Validators.required, Validators.maxLength(80)]],
     defaultCurrency: ['INR', [Validators.required, Validators.pattern(/^[A-Z]{3}$/)]],
   });

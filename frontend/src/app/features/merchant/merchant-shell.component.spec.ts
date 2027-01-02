@@ -82,4 +82,38 @@ describe('MerchantShellComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('150 bps = 1.50%');
     expect(fixture.nativeElement.textContent).toContain('246.2500');
   });
+
+  it('shows Retry error card instead of onboarding modal on 500 error and reloads cleanly', () => {
+    const getMyMerchant = vi
+      .fn()
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+      .mockReturnValueOnce(of(MOCK_MERCHANT));
+
+    TestBed.configureTestingModule({
+      imports: [MerchantShellComponent],
+      providers: [
+        { provide: MerchantService, useValue: { getMyMerchant } },
+        { provide: AuthService, useValue: { refresh: vi.fn(), loadMe: vi.fn() } },
+        { provide: WalletService, useValue: { listAccounts: vi.fn(() => of([MOCK_WALLET])), listPayments: vi.fn(() => of(EMPTY_PAGE)) } },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(MerchantShellComponent);
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Unable to load merchant profile');
+    expect(text).not.toContain('Launch your PayFlow Merchant Account');
+
+    const retryBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find(
+      (b) => (b as HTMLButtonElement).textContent?.trim() === 'Retry'
+    ) as HTMLButtonElement;
+    expect(retryBtn).toBeDefined();
+    retryBtn.click();
+    fixture.detectChanges();
+
+    expect(getMyMerchant).toHaveBeenCalledTimes(2);
+    expect(fixture.nativeElement.textContent).toContain('PayFlow Coffee');
+  });
 });

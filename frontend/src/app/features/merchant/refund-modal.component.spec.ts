@@ -113,4 +113,47 @@ describe('RefundModalComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('422 REFUND_AMOUNT_EXCEEDS_REMAINDER');
     expect(fixture.nativeElement.textContent).toContain('Refund amount exceeds remaining refundable balance.');
   });
+
+  it('warns on payload modification after failed attempt and clears error on Regenerate', () => {
+    const err422 = new HttpErrorResponse({
+      status: 422,
+      error: { errorCode: 'REFUND_REJECTED', detail: 'Rejected.' },
+    });
+    TestBed.configureTestingModule({
+      imports: [RefundModalComponent],
+      providers: [
+        { provide: MerchantService, useValue: { refundPayment: vi.fn(() => throwError(() => err422)) } },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(RefundModalComponent);
+    const comp = fixture.componentInstance;
+    fixture.componentRef.setInput('payment', MOCK_PAYMENT);
+    fixture.componentRef.setInput('remainingRefundable', 100);
+    fixture.detectChanges();
+
+    const firstKey = comp.idemKey.key();
+    comp.amountInput.set('50.00');
+    comp.submit();
+    fixture.detectChanges();
+    expect(comp.serverError()).toBe('Rejected.');
+    expect(comp.payloadChanged()).toBe(false);
+
+    // Edit amount -> payloadChanged turns true and warning shows
+    comp.amountInput.set('30.00');
+    fixture.detectChanges();
+    expect(comp.payloadChanged()).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('409 IDEMPOTENCY_KEY_REUSED');
+
+    const regenBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find(
+      (b) => (b as HTMLButtonElement).textContent?.trim() === 'Regenerate'
+    ) as HTMLButtonElement;
+    regenBtn.click();
+    fixture.detectChanges();
+
+    expect(comp.idemKey.key()).not.toBe(firstKey);
+    expect(comp.serverError()).toBeNull();
+    expect(comp.payloadChanged()).toBe(false);
+  });
 });

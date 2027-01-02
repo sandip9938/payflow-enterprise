@@ -39,9 +39,20 @@ import { MerchantService } from './services/merchant.service';
           </div>
 
           <div class="idem-bar mono">
-            <span class="subtle small">Idempotency-Key:</span>
-            <code class="idem-key">{{ idemKey.key() }}</code>
+            <div class="idem-left">
+              <span class="subtle small">Idempotency-Key:</span>
+              <code class="idem-key">{{ idemKey.key() }}</code>
+            </div>
+            <button type="button" class="btn btn-ghost xs-btn" (click)="regenerateKey()">
+              Regenerate
+            </button>
           </div>
+
+          @if (payloadChanged()) {
+            <p class="warn-note" role="alert">
+              Payload modified since this key was submitted. Reusing this key will return RFC 7807 <strong>409 IDEMPOTENCY_KEY_REUSED</strong> — click <strong>Regenerate</strong> for a new key.
+            </p>
+          }
 
           @if (serverError()) {
             <div class="error-box" role="alert">
@@ -152,13 +163,34 @@ import { MerchantService } from './services/merchant.service';
     .idem-bar {
       display: flex;
       flex-wrap: wrap;
+      justify-content: space-between;
       align-items: center;
-      gap: 0.4rem;
+      gap: 0.5rem;
       font-size: 0.7rem;
       padding: 0.5rem 0.7rem;
       border-radius: var(--radius-sm);
       background: var(--bg-input);
       border: 1px solid var(--glass-border);
+    }
+    .idem-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+      min-width: 0;
+    }
+    .xs-btn {
+      padding: 0.22rem 0.55rem;
+      font-size: 0.68rem;
+    }
+    .warn-note {
+      margin: 0;
+      padding: 0.62rem 0.8rem;
+      border-radius: var(--radius-sm);
+      background: var(--status-warn-bg);
+      border: 1px solid var(--status-warn-border);
+      color: var(--status-warn-fg);
+      font-size: 0.8rem;
     }
     .idem-key {
       color: var(--accent-secondary);
@@ -252,6 +284,22 @@ export class RefundModalComponent {
   readonly validation = computed(() =>
     validateRefundAmount(this.amountInput(), this.remainingSig())
   );
+
+  readonly payloadChanged = computed(() => {
+    const p = this.paymentSig();
+    const check = this.validation();
+    if (!p || !check.valid || check.amount === null) {
+      return false;
+    }
+    return this.idemKey.hasPayloadChangedSinceAttempt(
+      JSON.stringify({ id: p.id, amt: check.amount, reason: this.reasonInput().trim() })
+    );
+  });
+
+  regenerateKey(): void {
+    this.idemKey.regenerate();
+    this.serverError.set(null);
+  }
 
   fillFullAmount(): void {
     this.amountInput.set(this.remainingSig().toFixed(2));

@@ -6,6 +6,13 @@ import { RefundResponse } from './models/merchant.models';
 import { RefundModalComponent } from './refund-modal.component';
 import { computeFeeDisplayFromBps, computeNetAmountFormatted } from './services/merchant-fee.util';
 
+const RESERVED_OR_SUCCEEDED_REFUND_STATUSES = new Set<PaymentStatus>([
+  'INITIATED',
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+]);
+
 @Component({
   selector: 'pf-merchant-payments',
   standalone: true,
@@ -276,7 +283,7 @@ export class MerchantPaymentsComponent implements OnChanges {
         next: (refundPage) => {
           const refundedByOriginal: Record<string, number> = {};
           for (const ref of refundPage.content) {
-            if (ref.originalPaymentId && ref.status !== 'FAILED') {
+            if (ref.originalPaymentId && RESERVED_OR_SUCCEEDED_REFUND_STATUSES.has(ref.status)) {
               refundedByOriginal[ref.originalPaymentId] =
                 (refundedByOriginal[ref.originalPaymentId] ?? 0) + Number(ref.amount || 0);
             }
