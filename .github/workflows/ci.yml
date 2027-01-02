@@ -77,3 +77,31 @@ jobs:
           USER_ID="$(docker run --rm --entrypoint id payflow-${{ matrix.service }}:ci -u)"
           echo "${{ matrix.service }} runtime UID: ${USER_ID}"
           test "${USER_ID}" -ne 0
+
+  frontend-build-and-test:
+    name: Frontend Build & Test (Angular)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build

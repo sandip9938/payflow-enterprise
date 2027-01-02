@@ -76,4 +76,17 @@ describe('AuthService', () => {
     expect(service.accessToken()).toBeNull();
     expect(localStorage.getItem('payflow-auth-session')).toBeNull();
   });
+
+  it('emits an Observable error instead of throwing synchronously when no refresh token exists', () => {
+    let capturedError: Error | undefined;
+    expect(() => {
+      service.refresh().subscribe({
+        error: (err: Error) => {
+          capturedError = err;
+        },
+      });
+    }).not.toThrow();
+
+    expect(capturedError?.message).toBe('No refresh token available');
+  });
 });

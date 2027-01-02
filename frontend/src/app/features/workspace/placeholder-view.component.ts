@@ -1,4 +1,5 @@
 import { Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 
 @Component({
@@ -6,9 +7,9 @@ import { ActivatedRoute } from '@angular/router';
   standalone: true,
   template: `
     <section class="glass-card card">
-      <span class="pill pill-accent mono">{{ route.snapshot.data['badge'] || 'MODULE' }}</span>
-      <h2>{{ route.snapshot.data['title'] }}</h2>
-      <p class="muted">{{ route.snapshot.data['description'] }}</p>
+      <span class="pill pill-accent mono">{{ data()['badge'] || 'MODULE' }}</span>
+      <h2>{{ data()['title'] }}</h2>
+      <p class="muted">{{ data()['description'] }}</p>
       <p class="subtle mono hint">Role guard verified · Ready for upcoming Milestone 7 screen</p>
     </section>
   `,
@@ -27,5 +28,6 @@ import { ActivatedRoute } from '@angular/router';
   `,
 })
 export class PlaceholderViewComponent {
-  readonly route = inject(ActivatedRoute);
+  private readonly route = inject(ActivatedRoute);
+  readonly data = toSignal(this.route.data, { initialValue: this.route.snapshot.data });
 }

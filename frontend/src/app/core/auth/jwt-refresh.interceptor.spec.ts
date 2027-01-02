@@ -117,4 +117,42 @@ describe('jwtRefreshInterceptor', () => {
     expect(authService.isAuthenticated()).toBe(false);
     expect(navigateSpy).toHaveBeenCalledWith(['/auth/login']);
   });
+
+  it('resets refreshInFlight on mid-refresh unsubscribe so subsequent 401 does not deadlock', () => {
+    const subA = http.get('/api/v1/accounts').subscribe({ error: () => {} });
+    httpMock.expectOne('/api/v1/accounts').flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    const refreshA = httpMock.expectOne('/api/v1/auth/refresh');
+    // Caller cancels/unsubscribes while refreshA is still in flight
+    subA.unsubscribe();
+    expect(refreshA.cancelled).toBe(true);
+
+    // Subsequent request B getting 401 must initiate a fresh refresh and succeed
+    let responseB: unknown;
+    http.get('/api/v1/payments').subscribe((res) => (responseB = res));
+    httpMock.expectOne('/api/v1/payments').flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    const refreshB = httpMock.expectOne('/api/v1/auth/refresh');
+    refreshB.flush(REFRESHED_AUTH);
+
+    const retryB = httpMock.expectOne('/api/v1/payments');
+    expect(retryB.request.headers.get('Authorization')).toBe('Bearer new-access-token');
+    retryB.flush(['payment-ok']);
+    expect(responseB).toEqual(['payment-ok']);
+  });
+
+  it('skips Bearer attachment and 401 refresh when X-API-Key header is present', () => {
+    let errorStatus: number | undefined;
+    http
+      .post('/api/v1/merchant-payments', { amount: 100 }, { headers: { 'X-API-Key': 'pf_test_abc' } })
+      .subscribe({ error: (e) => (errorStatus = e.status) });
+
+    const req = httpMock.expectOne('/api/v1/merchant-payments');
+    expect(req.request.headers.get('X-API-Key')).toBe('pf_test_abc');
+    expect(req.request.headers.get('Authorization')).toBeNull();
+    req.flush({ errorCode: 'INVALID_API_KEY' }, { status: 401, statusText: 'Unauthorized' });
+
+    httpMock.expectNone('/api/v1/auth/refresh');
+    expect(errorStatus).toBe(401);
+  });
 });

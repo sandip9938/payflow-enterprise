@@ -106,7 +106,11 @@ export class LoginComponent {
       next: (res) => {
         this.submitting.set(false);
         this.toast.show('success', 'Signed in', `Welcome back, ${res.user.fullName}.`);
-        const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') || '/app/me';
+        const raw = this.route.snapshot.queryParamMap.get('returnUrl');
+        const returnUrl =
+          raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/auth/')
+            ? raw
+            : '/app/me';
         void this.router.navigateByUrl(returnUrl);
       },
       error: () => {

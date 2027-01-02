@@ -37,7 +37,12 @@ import { ToastService } from '../../core/ui/toast.service';
             <span class="value mono">
               {{ kyc()?.tier ?? 'TIER_0' }}
               @if (kyc()?.status; as kycStatus) {
-                <span class="pill" [class.pill-success]="kycStatus === 'APPROVED'" [class.pill-warn]="kycStatus === 'PENDING'">
+                <span
+                  class="pill"
+                  [class.pill-success]="kycStatus === 'APPROVED'"
+                  [class.pill-warn]="kycStatus === 'PENDING'"
+                  [class.pill-error]="kycStatus === 'REJECTED'"
+                >
                   {{ kycStatus }}
                 </span>
               }
@@ -65,6 +70,11 @@ import { ToastService } from '../../core/ui/toast.service';
         <section class="glass-card card">
           <span class="pill mono">KYC LIMITS</span>
           <h3>Effective Velocity Caps</h3>
+          @if (profile.status === 'REJECTED' && profile.rejectionReason) {
+            <p class="rejection-note">
+              <strong>Rejection reason:</strong> {{ profile.rejectionReason }}
+            </p>
+          }
           <div class="limits">
             <div class="limit-row">
               <span class="muted">Max single transaction</span>
@@ -174,6 +184,15 @@ import { ToastService } from '../../core/ui/toast.service';
     .limit-row:last-child {
       border-bottom: 0;
       padding-bottom: 0;
+    }
+    .rejection-note {
+      margin: 0 0 1rem;
+      padding: 0.7rem 0.9rem;
+      border-radius: var(--radius-sm);
+      background: var(--status-error-bg);
+      border: 1px solid var(--status-error-border);
+      color: var(--status-error-fg);
+      font-size: 0.85rem;
     }
   `,
 })

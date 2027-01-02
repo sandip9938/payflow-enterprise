@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, catchError, finalize, of, tap } from 'rxjs';
+import { Observable, catchError, finalize, of, tap, throwError } from 'rxjs';
 import { API_CONFIG } from '../config/api.config';
 import {
   AuthResponse,
@@ -57,7 +57,7 @@ export class AuthService {
     const token = this.refreshTokenSig();
     if (!token) {
       this.clearSession();
-      throw new Error('No refresh token available');
+      return throwError(() => new Error('No refresh token available'));
     }
     return this.http
       .post<AuthResponse>(`${API_CONFIG.baseUrl}/api/v1/auth/refresh`, { refreshToken: token })
