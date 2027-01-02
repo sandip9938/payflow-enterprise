@@ -63,14 +63,9 @@ export const APP_ROUTES: Routes = [
   },
   {
     path: 'app/merchant',
-    canActivate: [roleGuard(['ROLE_MERCHANT'])],
-    data: {
-      badge: 'MERCHANT',
-      title: 'Merchant Console',
-      description: 'Manage hashed S2S API keys, checkout payments, webhook endpoints, and settlement payout requests.',
-    },
+    canActivate: [roleGuard(['ROLE_USER', 'ROLE_MERCHANT'])],
     loadComponent: () =>
-      import('./features/workspace/placeholder-view.component').then((m) => m.PlaceholderViewComponent),
+      import('./features/merchant/merchant-shell.component').then((m) => m.MerchantShellComponent),
   },
   {
     path: 'app/admin',
