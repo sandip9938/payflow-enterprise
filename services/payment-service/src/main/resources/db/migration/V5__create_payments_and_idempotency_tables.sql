@@ -46,6 +46,10 @@ CREATE TABLE payments (
     CONSTRAINT chk_payments_not_self_ref CHECK (
         original_payment_id IS NULL OR original_payment_id <> id
     ),
+    CONSTRAINT chk_payments_settled_has_journal CHECK (
+        status NOT IN ('SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'REVERSED')
+        OR journal_id IS NOT NULL
+    ),
     CONSTRAINT fk_payments_original_payment
         FOREIGN KEY (original_payment_id) REFERENCES payments (id) ON DELETE RESTRICT
 );

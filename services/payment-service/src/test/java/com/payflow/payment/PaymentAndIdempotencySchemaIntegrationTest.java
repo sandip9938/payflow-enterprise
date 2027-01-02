@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class PaymentAndIdempotencySchemaIntegrationTest extends AbstractIntegrationTest {
 
@@ -34,6 +36,9 @@ class PaymentAndIdempotencySchemaIntegrationTest extends AbstractIntegrationTest
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @AfterEach
     void cleanUp() {
@@ -116,6 +121,29 @@ class PaymentAndIdempotencySchemaIntegrationTest extends AbstractIntegrationTest
                 """, src, dst))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("chk_payments_status");
+
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO payments (external_ref, payment_type, source_account_id, destination_account_id, journal_id, amount, fee_amount, currency, status, version)
+                VALUES ('PAY-NO-JRN', 'P2P_TRANSFER', ?, ?, NULL, 10.0000, 0.0000, 'INR', 'SUCCEEDED', 0)
+                """, src, dst))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("chk_payments_settled_has_journal");
+
+        UUID selfId = UUID.randomUUID();
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO payments (id, external_ref, payment_type, source_account_id, destination_account_id, original_payment_id, amount, fee_amount, currency, status, version)
+                VALUES (?, 'PAY-SELF-REF', 'REFUND', ?, ?, ?, 10.0000, 0.0000, 'INR', 'INITIATED', 0)
+                """, selfId, src, dst, selfId))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("chk_payments_not_self_ref");
+
+        UUID missingOriginalId = UUID.randomUUID();
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO payments (external_ref, payment_type, source_account_id, destination_account_id, original_payment_id, amount, fee_amount, currency, status, version)
+                VALUES ('PAY-MISSING-ORIG', 'REFUND', ?, ?, ?, 10.0000, 0.0000, 'INR', 'INITIATED', 0)
+                """, src, dst, missingOriginalId))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_payments_original_payment");
     }
 
     @Test
@@ -156,5 +184,32 @@ class PaymentAndIdempotencySchemaIntegrationTest extends AbstractIntegrationTest
                 """, actorA, HASH_1))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("chk_idempotency_response_status");
+
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO idempotency_keys (actor_id, idempotency_key, request_hash, endpoint, status, expires_at)
+                VALUES (?, '   ', ?, 'POST /x', 'IN_PROGRESS', NOW() + INTERVAL '1 day')
+                """, actorA, HASH_1))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("chk_idempotency_key_not_blank");
+
+        // Bulk deleteByExpiresAtBefore removes only expired records
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        Instant now = Instant.now();
+        UUID cleanupActor = UUID.randomUUID();
+        txTemplate.executeWithoutResult(status -> {
+            idempotencyKeyRepository.saveAndFlush(new IdempotencyKey(
+                    cleanupActor, "expired-key", HASH_1, "POST /api/v1/transfers",
+                    now.minus(Duration.ofMinutes(5))));
+            idempotencyKeyRepository.saveAndFlush(new IdempotencyKey(
+                    cleanupActor, "active-key", HASH_2, "POST /api/v1/transfers",
+                    now.plus(Duration.ofHours(1))));
+
+            int deleted = idempotencyKeyRepository.deleteByExpiresAtBefore(now);
+            assertThat(deleted).isEqualTo(1);
+            assertThat(idempotencyKeyRepository.findByActorIdAndIdempotencyKey(cleanupActor, "expired-key"))
+                    .isEmpty();
+            assertThat(idempotencyKeyRepository.findByActorIdAndIdempotencyKey(cleanupActor, "active-key"))
+                    .isPresent();
+        });
     }
 }

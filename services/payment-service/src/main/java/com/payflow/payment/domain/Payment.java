@@ -142,8 +142,10 @@ public class Payment extends BaseEntity {
 
     /**
      * Transitions the payment status via {@link PaymentStatus#requireTransitionTo(PaymentStatus)}.
+     * Callers must use the semantic {@code mark*} lifecycle methods (for example,
+     * {@link #markSucceeded(UUID)} requires a non-null {@code journalId}).
      */
-    public void transitionTo(PaymentStatus nextStatus) {
+    private void transitionTo(PaymentStatus nextStatus) {
         this.status = this.status.requireTransitionTo(nextStatus);
     }
 

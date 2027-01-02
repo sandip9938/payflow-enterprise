@@ -34,6 +34,11 @@ class PaymentDomainTest {
 
         payment.markPending();
         payment.markProcessing();
+        assertThatThrownBy(() -> payment.markSucceeded(null))
+                .isInstanceOf(NullPointerException.class);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
+        assertThat(payment.getJournalId()).isNull();
+
         payment.markSucceeded(journalId);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(payment.getJournalId()).isEqualTo(journalId);
@@ -93,6 +98,12 @@ class PaymentDomainTest {
         assertThat(key.isExpired(now)).isFalse();
         assertThat(key.isExpired(now.plus(Duration.ofHours(24)))).isTrue();
 
+        assertThatThrownBy(() -> key.markCompleted(99, "{}"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> key.markCompleted(600, "{}"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(key.getStatus()).isEqualTo(IdempotencyStatus.IN_PROGRESS);
+
         key.markCompleted(201, "{\"paymentId\":\"secret-response\"}");
         assertThat(key.getStatus()).isEqualTo(IdempotencyStatus.COMPLETED);
         assertThat(key.getResponseStatus()).isEqualTo(201);
@@ -102,6 +113,14 @@ class PaymentDomainTest {
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .extracting("errorCode")
                 .isEqualTo("IDEMPOTENCY_ALREADY_FINALIZED");
+
+        IdempotencyKey failedKey = new IdempotencyKey(
+                UUID.randomUUID(), "key-fail-1", VALID_HASH, "POST /api/v1/transfers",
+                now.plus(Duration.ofHours(24)));
+        failedKey.markFailed(null, null);
+        assertThat(failedKey.getStatus()).isEqualTo(IdempotencyStatus.FAILED);
+        assertThat(failedKey.getResponseStatus()).isNull();
+        assertThat(failedKey.getResponseBody()).isNull();
 
         assertThatThrownBy(() -> new IdempotencyKey(
                 UUID.randomUUID(), "k2", "UPPERCASE".repeat(8), "POST /x", now.plusSeconds(60)))
