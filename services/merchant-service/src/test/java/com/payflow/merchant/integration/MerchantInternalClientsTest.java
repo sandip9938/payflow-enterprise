@@ -133,4 +133,67 @@ class MerchantInternalClientsTest {
 
         server.verify();
     }
+
+    @Test
+    void walletClientGetAccountSystemAccountAndPostJournalWorkAndTranslateErrors() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://wallet-ledger/");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpMerchantWalletClient client = new HttpMerchantWalletClient(builder.build(), props, objectMapper);
+
+        UUID accountId = UUID.randomUUID();
+        UUID sysAccountId = UUID.randomUUID();
+        UUID journalId = UUID.randomUUID();
+
+        // getAccount
+        server.expect(requestTo("http://wallet-ledger/internal/v1/accounts/" + accountId))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andRespond(withSuccess(
+                        "{\"id\":\"" + accountId + "\",\"accountType\":\"MERCHANT\",\"currency\":\"INR\",\"balance\":500.0000,\"status\":\"ACTIVE\"}",
+                        MediaType.APPLICATION_JSON));
+        var account = client.getAccount(accountId);
+        assertThat(account.id()).isEqualTo(accountId);
+        assertThat(account.balance()).isEqualByComparingTo("500.0000");
+        server.verify();
+        server.reset();
+
+        // getSystemAccount
+        server.expect(requestTo("http://wallet-ledger/internal/v1/accounts/system?accountType=SYSTEM_SETTLEMENT&currency=INR"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andRespond(withSuccess(
+                        "{\"id\":\"" + sysAccountId + "\",\"accountType\":\"SYSTEM_SETTLEMENT\",\"currency\":\"INR\",\"balance\":0.0000,\"status\":\"ACTIVE\"}",
+                        MediaType.APPLICATION_JSON));
+        assertThat(client.getSystemAccount("SYSTEM_SETTLEMENT", "INR").id()).isEqualTo(sysAccountId);
+        server.verify();
+        server.reset();
+
+        // postJournal success + 409 DUPLICATE_JOURNAL_REFERENCE translation
+        MerchantWalletClient.JournalPostingPayload payload = new MerchantWalletClient.JournalPostingPayload(
+                "STL-1", "SETTLEMENT", "INR", "Settlement", null, UUID.randomUUID(),
+                java.util.List.of(
+                        new MerchantWalletClient.JournalPostingPayload.Leg(accountId, "DEBIT", new java.math.BigDecimal("100.0000")),
+                        new MerchantWalletClient.JournalPostingPayload.Leg(sysAccountId, "CREDIT", new java.math.BigDecimal("100.0000"))
+                ));
+        server.expect(requestTo("http://wallet-ledger/internal/v1/ledger/postings"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andRespond(withSuccess(
+                        "{\"journalId\":\"" + journalId + "\",\"referenceCode\":\"STL-1\",\"txType\":\"SETTLEMENT\",\"currency\":\"INR\"}",
+                        MediaType.APPLICATION_JSON));
+        assertThat(client.postJournal(payload).journalId()).isEqualTo(journalId);
+        server.verify();
+        server.reset();
+
+        server.expect(requestTo("http://wallet-ledger/internal/v1/ledger/postings"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.CONFLICT)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"errorCode\":\"DUPLICATE_JOURNAL_REFERENCE\",\"detail\":\"Duplicate ref\"}"));
+        assertThatThrownBy(() -> client.postJournal(payload))
+                .isInstanceOf(com.payflow.common.exception.ConflictException.class)
+                .extracting("errorCode")
+                .isEqualTo("DUPLICATE_JOURNAL_REFERENCE");
+        server.verify();
+    }
 }

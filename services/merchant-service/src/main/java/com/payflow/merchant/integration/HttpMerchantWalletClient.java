@@ -51,6 +51,50 @@ public class HttpMerchantWalletClient implements MerchantWalletClient {
         return response.id();
     }
 
+    @Override
+    public AccountSnapshot getAccount(UUID accountId) {
+        Objects.requireNonNull(accountId, "accountId must not be null");
+        var spec = InternalClientSupport.applyHeaders(
+                restClient.get().uri("internal/v1/accounts/{accountId}", accountId),
+                properties.internalServiceToken());
+        return spec.retrieve()
+                .onStatus(HttpStatusCode::isError, (req, resp) -> {
+                    throw InternalClientSupport.translateProblem(resp, objectMapper, "LEDGER_SERVICE_ERROR");
+                })
+                .body(AccountSnapshot.class);
+    }
+
+    @Override
+    public AccountSnapshot getSystemAccount(String accountType, String currency) {
+        var spec = InternalClientSupport.applyHeaders(
+                restClient.get().uri(uriBuilder -> uriBuilder
+                        .path("internal/v1/accounts/system")
+                        .queryParam("accountType", accountType)
+                        .queryParam("currency", currency)
+                        .build()),
+                properties.internalServiceToken());
+        return spec.retrieve()
+                .onStatus(HttpStatusCode::isError, (req, resp) -> {
+                    throw InternalClientSupport.translateProblem(resp, objectMapper, "LEDGER_SERVICE_ERROR");
+                })
+                .body(AccountSnapshot.class);
+    }
+
+    @Override
+    public JournalPostingResponse postJournal(JournalPostingPayload payload) {
+        Objects.requireNonNull(payload, "payload must not be null");
+        RestClient.RequestBodySpec bodySpec = restClient.post()
+                .uri("internal/v1/ledger/postings")
+                .contentType(MediaType.APPLICATION_JSON);
+        InternalClientSupport.applyHeaders(bodySpec, properties.internalServiceToken());
+        return bodySpec.body(payload)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (req, resp) -> {
+                    throw InternalClientSupport.translateProblem(resp, objectMapper, "LEDGER_POSTING_FAILED");
+                })
+                .body(JournalPostingResponse.class);
+    }
+
     private record WalletResponse(UUID id) {
     }
 }
