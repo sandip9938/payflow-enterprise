@@ -2,6 +2,7 @@ import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angula
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { combineLatest } from 'rxjs';
 import {
   PagedResponse,
   PaymentStatus,
@@ -304,16 +305,14 @@ export class PaymentsPageComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    const defaultTab = this.route.snapshot.data['defaultTab'];
-    if (defaultTab === 'ledger') {
-      this.activeTab.set('ledger');
-    }
-    this.route.queryParamMap
+    combineLatest([this.route.data, this.route.queryParamMap])
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((params) => {
+      .subscribe(([data, params]) => {
         const tab = params.get('tab');
         if (tab === 'ledger' || tab === 'payments') {
           this.activeTab.set(tab);
+        } else {
+          this.activeTab.set(data['defaultTab'] === 'ledger' ? 'ledger' : 'payments');
         }
       });
     this.loadPayments(0);
@@ -347,10 +346,18 @@ export class PaymentsPageComponent implements OnInit {
     this.detailLoading.set(true);
     this.walletService.getPayment(row.id).subscribe({
       next: (fresh) => {
+        if (this.selectedPayment()?.id !== row.id) {
+          return;
+        }
         this.detailLoading.set(false);
         this.selectedPayment.set(fresh);
       },
-      error: () => this.detailLoading.set(false),
+      error: () => {
+        if (this.selectedPayment()?.id !== row.id) {
+          return;
+        }
+        this.detailLoading.set(false);
+      },
     });
   }
 

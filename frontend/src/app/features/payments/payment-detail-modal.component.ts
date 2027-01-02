@@ -1,4 +1,4 @@
-import { Component, EventEmitter, HostListener, Input, Output, computed } from '@angular/core';
+import { Component, EventEmitter, HostListener, Input, Output, computed, signal } from '@angular/core';
 import { PaymentSummary } from '../wallet/models/wallet.models';
 import { buildPaymentLifecycleSteps, paymentStatusBadgeClass } from './payments.utils';
 
@@ -189,21 +189,30 @@ import { buildPaymentLifecycleSteps, paymentStatusBadgeClass } from './payments.
   `,
 })
 export class PaymentDetailModalComponent {
-  @Input() payment: PaymentSummary | null = null;
+  private readonly paymentSig = signal<PaymentSummary | null>(null);
+
+  @Input() set payment(value: PaymentSummary | null) {
+    this.paymentSig.set(value);
+  }
+  get payment(): PaymentSummary | null {
+    return this.paymentSig();
+  }
   @Input() loading = false;
   @Output() close = new EventEmitter<void>();
 
-  readonly steps = computed(() =>
-    this.payment ? buildPaymentLifecycleSteps(this.payment.status) : []
-  );
+  readonly steps = computed(() => {
+    const p = this.paymentSig();
+    return p ? buildPaymentLifecycleSteps(p.status) : [];
+  });
 
-  readonly statusClass = computed(() =>
-    this.payment ? paymentStatusBadgeClass(this.payment.status) : 'pill-accent'
-  );
+  readonly statusClass = computed(() => {
+    const p = this.paymentSig();
+    return p ? paymentStatusBadgeClass(p.status) : 'pill-accent';
+  });
 
   @HostListener('document:keydown', ['$event'])
   onKeydown(event: KeyboardEvent): void {
-    if (this.payment && event.key === 'Escape') {
+    if (this.paymentSig() && event.key === 'Escape') {
       event.preventDefault();
       this.close.emit();
     }
