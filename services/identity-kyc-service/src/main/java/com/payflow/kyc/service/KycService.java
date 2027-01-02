@@ -27,7 +27,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Application service for user KYC submissions and tier-limit status queries.
@@ -57,19 +59,23 @@ public class KycService {
     private final KycLimitProperties kycLimitProperties;
     private final Clock clock;
     private final KycAuditClient auditClient;
+    private final TransactionTemplate transactionTemplate;
 
     public KycService(
             KycProfileRepository kycProfileRepository,
             UserRepository userRepository,
             KycLimitProperties kycLimitProperties,
             Clock clock,
-            KycAuditClient auditClient
+            KycAuditClient auditClient,
+            PlatformTransactionManager transactionManager
     ) {
         this.kycProfileRepository = Objects.requireNonNull(kycProfileRepository, "kycProfileRepository must not be null");
         this.userRepository = Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.kycLimitProperties = Objects.requireNonNull(kycLimitProperties, "kycLimitProperties must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.auditClient = Objects.requireNonNull(auditClient, "auditClient must not be null");
+        this.transactionTemplate = new TransactionTemplate(
+                Objects.requireNonNull(transactionManager, "transactionManager must not be null"));
     }
 
     /**
@@ -145,50 +151,56 @@ public class KycService {
      * Approval defaults to {@link KycTier#TIER_1} when {@code tier} is omitted and upgrades limits
      * accordingly; rejection requires a non-blank reason and preserves the existing tier.</p>
      */
-    @Transactional
     public AdminKycProfileResponse decideKyc(UUID adminUserId, UUID kycProfileId, KycDecisionRequest request) {
         Objects.requireNonNull(adminUserId, "adminUserId must not be null");
         Objects.requireNonNull(kycProfileId, "kycProfileId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        KycProfile profile = kycProfileRepository.findByIdForUpdate(kycProfileId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "KYC_PROFILE_NOT_FOUND",
-                        "KYC profile was not found."));
+        KycDecisionOutcome outcome = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            KycProfile profile = kycProfileRepository.findByIdForUpdate(kycProfileId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "KYC_PROFILE_NOT_FOUND",
+                            "KYC profile was not found."));
 
-        if (profile.getUser().getId().equals(adminUserId)) {
-            throw new ForbiddenOperationException(
-                    KYC_SELF_REVIEW_CODE,
-                    KYC_SELF_REVIEW_TITLE,
-                    KYC_SELF_REVIEW_DETAIL);
-        }
+            if (profile.getUser().getId().equals(adminUserId)) {
+                throw new ForbiddenOperationException(
+                        KYC_SELF_REVIEW_CODE,
+                        KYC_SELF_REVIEW_TITLE,
+                        KYC_SELF_REVIEW_DETAIL);
+            }
 
-        if (profile.getStatus() != KycStatus.PENDING) {
-            throw new InvalidStateTransitionException(
-                    KYC_ALREADY_FINALIZED_CODE,
-                    KYC_ALREADY_FINALIZED_TITLE,
-                    "Cannot transition KYC profile from " + profile.getStatus() + " to " + request.decision() + ".");
-        }
+            if (profile.getStatus() != KycStatus.PENDING) {
+                throw new InvalidStateTransitionException(
+                        KYC_ALREADY_FINALIZED_CODE,
+                        KYC_ALREADY_FINALIZED_TITLE,
+                        "Cannot transition KYC profile from " + profile.getStatus() + " to " + request.decision() + ".");
+            }
 
-        User verifier = userRepository.findById(adminUserId)
-                .orElseThrow(() -> new ResourceNotFoundException("USER_NOT_FOUND", "Admin user account was not found."));
+            User verifier = userRepository.findById(adminUserId)
+                    .orElseThrow(() -> new ResourceNotFoundException("USER_NOT_FOUND", "Admin user account was not found."));
 
-        Instant now = clock.instant();
-        if (request.decision() == KycStatus.APPROVED) {
-            KycTier targetTier = request.tier() != null ? request.tier() : KycTier.TIER_1;
-            profile.approve(targetTier, verifier, now);
-        } else if (request.decision() == KycStatus.REJECTED) {
-            profile.reject(request.rejectionReason(), verifier, now);
-        } else {
-            throw new IllegalArgumentException("Unsupported KYC decision: " + request.decision());
-        }
+            Instant now = clock.instant();
+            if (request.decision() == KycStatus.APPROVED) {
+                KycTier targetTier = request.tier() != null ? request.tier() : KycTier.TIER_1;
+                profile.approve(targetTier, verifier, now);
+            } else if (request.decision() == KycStatus.REJECTED) {
+                profile.reject(request.rejectionReason(), verifier, now);
+            } else {
+                throw new IllegalArgumentException("Unsupported KYC decision: " + request.decision());
+            }
 
-        KycProfile saved = kycProfileRepository.saveAndFlush(profile);
+            KycProfile saved = kycProfileRepository.saveAndFlush(profile);
+            AdminKycProfileResponse response = AdminKycProfileResponse.from(
+                    saved, kycLimitProperties.forTier(saved.getTier()));
+            return new KycDecisionOutcome(saved.getId(), saved.getUser().getId(), saved.getStatus(), saved.getTier(), response);
+        }));
+
+        // Forward audit event strictly outside the DB transaction so no connection is held across HTTP I/O.
         Map<String, Object> auditMetadata = new LinkedHashMap<>();
-        auditMetadata.put("subjectUserId", saved.getUser().getId().toString());
+        auditMetadata.put("subjectUserId", outcome.subjectUserId().toString());
         auditMetadata.put("fromStatus", KycStatus.PENDING.name());
-        auditMetadata.put("toStatus", saved.getStatus().name());
-        auditMetadata.put("tier", saved.getTier().name());
+        auditMetadata.put("toStatus", outcome.status().name());
+        auditMetadata.put("tier", outcome.tier().name());
         auditMetadata.put("hasRejectionReason",
                 request.rejectionReason() != null && !request.rejectionReason().isBlank());
         auditClient.record(
@@ -196,13 +208,22 @@ public class KycService {
                 "ROLE_ADMIN",
                 "KYC_DECISION_RECORDED",
                 "KYC_PROFILE",
-                saved.getId(),
+                outcome.kycId(),
                 auditMetadata
         );
         log.info("KYC decision recorded [kycId={}, userId={}, verifiedBy={}, fromStatus={}, toStatus={}, tier={}]",
-                saved.getId(), saved.getUser().getId(), adminUserId, KycStatus.PENDING,
-                saved.getStatus(), saved.getTier());
-        return AdminKycProfileResponse.from(saved, kycLimitProperties.forTier(saved.getTier()));
+                outcome.kycId(), outcome.subjectUserId(), adminUserId, KycStatus.PENDING,
+                outcome.status(), outcome.tier());
+        return outcome.response();
+    }
+
+    private record KycDecisionOutcome(
+            UUID kycId,
+            UUID subjectUserId,
+            KycStatus status,
+            KycTier tier,
+            AdminKycProfileResponse response
+    ) {
     }
 
     private static ConflictException duplicatePendingConflict() {

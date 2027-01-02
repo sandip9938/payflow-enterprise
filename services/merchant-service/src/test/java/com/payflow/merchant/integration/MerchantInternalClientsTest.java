@@ -1,7 +1,9 @@
 package com.payflow.merchant.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -194,6 +196,44 @@ class MerchantInternalClientsTest {
                 .isInstanceOf(com.payflow.common.exception.ConflictException.class)
                 .extracting("errorCode")
                 .isEqualTo("DUPLICATE_JOURNAL_REFERENCE");
+        server.verify();
+    }
+
+    @Test
+    void auditClientMasksSecretsSetsHeadersAndSwallows500Errors() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://payment/");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        MerchantAuditClient client = new MerchantAuditClient(builder.build(), props, true);
+
+        UUID actorId = UUID.randomUUID();
+        UUID entityId = UUID.randomUUID();
+        java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+        metadata.put("keyPrefix", "pf_test_abcd1234");
+        metadata.put("apiKey", "pf_test_raw_secret");
+        metadata.put("signingSecret", "whsec_raw_secret");
+
+        server.expect(requestTo("http://payment/internal/v1/audit-logs"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Service-Token", TOKEN))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("***REDACTED***")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("pf_test_raw_secret"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("whsec_raw_secret"))))
+                .andRespond(withStatus(HttpStatus.ACCEPTED));
+
+        client.record(actorId, "ROLE_MERCHANT", "API_KEY_REVOKED", "MERCHANT_API_KEY", entityId, metadata);
+        server.verify();
+        server.reset();
+
+        // 500 error must be swallowed without throwing
+        server.expect(requestTo("http://payment/internal/v1/audit-logs"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatCode(() -> client.record(
+                actorId, "ROLE_MERCHANT", "API_KEY_REVOKED", "MERCHANT_API_KEY", entityId, metadata))
+                .doesNotThrowAnyException();
         server.verify();
     }
 }

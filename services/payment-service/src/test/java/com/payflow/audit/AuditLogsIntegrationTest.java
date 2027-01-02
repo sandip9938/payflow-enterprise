@@ -167,6 +167,25 @@ class AuditLogsIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_DATE_RANGE"));
 
+        // Pagination bounds -> 400 VALIDATION_FAILED on negative page / zero size, capped at 100
+        mockMvc.perform(get("/api/v1/admin/audit-logs")
+                        .param("page", "-1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/admin/audit-logs")
+                        .param("size", "0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/admin/audit-logs")
+                        .param("size", "250")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100));
+
         // Strictly read-only: no write HTTP methods exist on /api/v1/admin/audit-logs
         mockMvc.perform(post("/api/v1/admin/audit-logs")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)

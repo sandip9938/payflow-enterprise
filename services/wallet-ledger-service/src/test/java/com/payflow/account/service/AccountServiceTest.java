@@ -3,6 +3,8 @@ package com.payflow.account.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -266,6 +268,7 @@ class AccountServiceTest {
         UUID adminId = UUID.randomUUID();
         UUID ownerId = UUID.randomUUID();
         Account wallet = Account.createPersonal(generator.forPersonalWallet(ownerId, "INR"), ownerId, "INR");
+        org.springframework.test.util.ReflectionTestUtils.setField(wallet, "id", accountId);
 
         when(accountRepository.findByIdForUpdate(accountId)).thenReturn(Optional.of(wallet));
         when(accountRepository.saveAndFlush(wallet)).thenReturn(wallet);
@@ -274,6 +277,8 @@ class AccountServiceTest {
         assertThat(frozen.getStatus()).isEqualTo(AccountStatus.FROZEN);
         verify(accountRepository).findByIdForUpdate(accountId);
         verify(accountRepository).saveAndFlush(wallet);
+        verify(auditClient).record(
+                eq(adminId), eq("ROLE_ADMIN"), eq("ACCOUNT_STATUS_UPDATED"), eq("ACCOUNT"), eq(accountId), anyMap());
 
         assertThatThrownBy(() -> accountService.updateAccountStatus(accountId, adminId, AccountStatus.FROZEN, null))
                 .isInstanceOf(InvalidStateTransitionException.class);
